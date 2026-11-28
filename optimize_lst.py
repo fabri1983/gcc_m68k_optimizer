@@ -10496,7 +10496,58 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                         ]
                         return (optimized_lines, 3)
 
-    # Poping from SP into a data reg and consecutively modifying the same data reg with consecutive elements from SP.
+    # Unsigned shift+mask for single-bit extraction.
+    # move.s  <ea>,dN    ->    btst    #val,<ea>            ; Saves (6 + 2*val) - 4 cycles.
+    # lsr.s   #val,dN          sne     dN
+    # and.s   #1,dN            neg.s   dN
+    matchA = move_ea_into_dN_pattern.match(line_A)
+    if matchA:
+        s = matchA.group(2)
+        dN = matchA.group(10)
+        matchB = re_match(r'^\s*lsr\.([bwl])\s+#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
+        if matchB and dN == matchB.group(3):
+            s_lsr = matchB.group(1)
+            lsr_val = parseConstantUnsigned(matchB.group(2))
+            matchC = re_match(r'^\s*(and|andi)\.([bwl])\s+#1(?:\.[bwl])?,\s*(%d[0-7])', line_C)
+            if matchC and dN == matchC.group(3):
+                s_and = matchC.group(2)
+                ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+                # aN and SP are not valid sources for 'btst' instruction
+                if not ea.startswith(("%a","%sp")) and s_lsr == s_and:
+                    optimized_lines = [
+                        f'{matchA.group(1)}btst{matchA.group(3)}#{lsr_val},{ea}',
+                        f'{matchA.group(1)}sne{matchA.group(3)}{dN}',
+                        f'{matchA.group(1)}neg.{s_and}{matchA.group(3)}{dN}'
+                    ]
+                    return (optimized_lines, 3)
+
+    # Signed shift+mask for single-bit extraction.
+    # move.s  <ea>,dN    ->    btst    #val2-val1,<ea>      ; Saves (6 + 2*val1) + (6 + 2*val2) - 4 cycles.
+    # lsl.s   #val1,dN         sne     dN
+    # asr.s   #val2,dN
+    # Where val2 in [7,15,31], and val1 <= val2.
+    matchA = move_ea_into_dN_pattern.match(line_A)
+    if matchA:
+        s = matchA.group(2)
+        dN = matchA.group(10)
+        matchB = re_match(r'^\s*lsl\.([bwl])\s+#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
+        if matchB and dN == matchB.group(3):
+            s_lsl = matchB.group(1)
+            val1 = parseConstantUnsigned(matchB.group(2))
+            matchC = re_match(r'^\s*asr\.([bwl])\s+#(7|15|31)(?:\.[bwl])?,\s*(%d[0-7])', line_C)
+            if matchC and dN == matchC.group(3):
+                s_asr = matchC.group(1)
+                val2 = parseConstantUnsigned(matchC.group(2))
+                ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+                # aN and SP are not valid sources for 'btst' instruction
+                if not ea.startswith(("%a","%sp")) and s_lsl == s_asr and val1 <= val2:
+                    optimized_lines = [
+                        f'{matchA.group(1)}btst{matchA.group(3)}#{val2-val1},{ea}',
+                        f'{matchA.group(1)}sne{matchA.group(3)}{dN}'
+                    ]
+                    return (optimized_lines, 3)
+
+    # Copying from SP into a data reg and consecutively modifying the same data reg with consecutive elements from SP.
     # move.s1       disp1(sp),dN     ->    lea           disp1(sp),aN        ; Saves 4 cycles.
     # <instr_2>.s2  disp2(sp),dN           move.s1       (aN)[+],dN
     # <instr_3>.s3  disp3(sp),dN           <instr_2>.s2  [-](aN)[+],dN
@@ -10897,7 +10948,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                         return (optimized_lines, 3)
 
         # Unnecessary copy.
-        # move.l  dN,aN     ->   move.l  dN,aN             ; Saves 4 cycles
+        # move.l  dN,aN     ->   move.l  dN,aN               ; Saves 4 cycles
         # move.w  aN,dN          <any_instr> other than jcc/bcc
         # <any_instr> other than jcc/bcc
         matchA = re_match(r'^(\s*)move\.l(\s+)(%d[0-7]),\s*(%a[0-7])', line_A)
@@ -12218,7 +12269,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             # aN and SP are not valid sources for 'and' instruction
             if not ea.startswith(("%a","%sp")):
                 mask = parseConstantSigned(matchB.group(3), 32)
-                if -128 <= mask <= 127 and not ea.startswith(('%a','%sp')):
+                if -128 <= mask <= 127:
                     # if ea is #symbolName then remove the '#'
                     #if re_match(r'^#[a-zA-Z_\.][0-9a-zA-Z_\.]+$', ea):
                     #    ea = ea[1:]
@@ -12857,22 +12908,34 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([aQ], i_line, lines, modified_lines):
                         return (optimized_lines, 2)
 
-    # Push word constants into stack.
-    # move.w   #x,-(sp)   ->    move.l  #xy,-(sp)      ; Saves 4 cycles.
-    # move.w   #y,-(sp)
+    # Move two word constants into memory indirection with post-increment or pre-decrement.
+    # move.w   #x,[-](aN)[+]   ->    move.l  #xy,[-](aN)[+]      ; Saves 4 cycles.
+    # move.w   #y,[-](aN)[+]
     # xy = (x << 16) | (y & 0xffff)
-    push_constant_into_stack_pattern = r'^(\s*)move\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*-\(%sp\)'
-    matchA = re_match(push_constant_into_stack_pattern, line_A)
+    move_constant_into_indirection_pattern = r'^(\s*)move\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-)?\((%a[0-7]|%sp)\)(\+)?'
+    matchA = re_match(move_constant_into_indirection_pattern, line_A)
     if matchA:
-        matchB = re_match(push_constant_into_stack_pattern, line_B)
-        if matchB:
+        aN = matchA.group(5)
+        matchB = re_match(move_constant_into_indirection_pattern, line_B)
+        if matchB and aN == matchB.group(5):
             x = parseConstantUnsigned(matchA.group(3))
             y = parseConstantUnsigned(matchB.group(3))
             xy = ((x << 16) | (y & 0xffff)) & 0xffffffff
-            optimized_lines = [
-                f'{matchA.group(1)}move.l{matchA.group(2)}#{xy},-(%sp)'
-            ]
-            return (optimized_lines, 2)
+            is_post_inc = True if matchA.group(4) and matchB.group(4) else False
+            is_pre_decr = True if matchA.group(6) and matchB.group(6) else False
+            # Only one of them can be true
+            if is_post_inc ^ is_pre_decr:
+                if is_post_inc:
+                    optimized_lines = [
+                        f'{matchA.group(1)}move.l{matchA.group(2)}#{xy},({aN})+'
+                    ]
+                    return (optimized_lines, 2)
+                else:  # is_pre_decr
+                    optimized_lines = [
+                        f'{matchA.group(1)}move.l{matchA.group(2)}#{xy},-({aN})'
+                    ]
+                    return (optimized_lines, 2)
+                    
 
     # Move byte constants into consecutive memory.
     move_constant_byte_to_mem_pattern = r'^(\s*)move\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?\s*(?:;.*)?$'

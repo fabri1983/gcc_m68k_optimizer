@@ -1165,9 +1165,9 @@ aQ can be aN.
 ```
 
 ```asm
-Push word constants into stack.
-move.w   #x,-(sp)   ->    move.l  #xy,-(sp)      ; Saves 4 cycles.
-move.w   #y,-(sp)
+Move two word constants into memory indirection with post-increment or pre-decrement.
+move.w   #x,[-](aN)[+]   ->    move.l  #xy,[-](aN)[+]      ; Saves 4 cycles.
+move.w   #y,[-](aN)[+]
 xy = (x << 16) | (y & 0xffff)
 ```
 
@@ -2020,7 +2020,7 @@ Leaves aN as a potential free register.
 
 ```asm
 Unnecessary copy.
-move.l  dN,aN     ->   move.l  dN,aN             ; Saves 4 cycles
+move.l  dN,aN     ->   move.l  dN,aN               ; Saves 4 cycles
 move.w  aN,dN          <any_instr> other than jcc/bcc
 <any_instr> other than jcc/bcc
 ```
@@ -2471,7 +2471,22 @@ Ensure dN is not used anymore before is cleared or overwritten, or is used as wo
 ```
 
 ```asm
-Poping from SP into a data reg and consecutively modifying the same data reg with consecutive elements from SP.
+Unsigned shift+mask for single-bit extraction.
+move.s  <ea>,dN    ->    btst    #val,<ea>            ; Saves (6 + 2*val) - 4 cycles.
+lsr.s   #val,dN          sne     dN
+and.s   #1,dN            neg.s   dN
+```
+
+```asm
+Signed shift+mask for single-bit extraction.
+move.s  <ea>,dN    ->    btst    #val2-val1,<ea>      ; Saves (6 + 2*val1) + (6 + 2*val2) - 4 cycles.
+lsl.s   #val1,dN         sne     dN
+asr.s   #val2,dN
+Where val2 in [7,15,31], and val1 <= val2.
+```
+
+```asm
+Copying from SP into a data reg and consecutively modifying the same data reg with consecutive elements from SP.
 move.s1       disp1(sp),dN     ->    lea           disp1(sp),aN         ; Saves 4 cycles.
 <instr_2>.s2  disp2(sp),dN           move.s1       (aN)[+],dN
 <instr_3>.s3  disp3(sp),dN           <instr_2>.s2  [-](aN)[+],dN
