@@ -519,7 +519,7 @@ adda.w  #val,An     ->   lea      val(An),An    ; Saves 4 cycles.
 
 ```asm
 If -32768 <= val <= 32767.
-suba.l  #val,An     ->   suba.w   #val,An       ; Saves [4,8] cycles.
+suba.l  #val,An     ->   suba.w   #val,An       ; Saves 4 cycles.
 Take advantage of sign extension of the source. The final operation over An is always long.
 ```
 
@@ -2414,12 +2414,10 @@ Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type,
 
 ```asm
 Pushing word memory values into stack with word adjustments for ABI long args compliance.
-move.w     symbol_or_mem,-(sp)    ->    move.w     symbol_or_mem,-(sp)      ; Saves 4 cycles
-sub*.[wl]  #2,sp                        move.w     symbol_or_mem,-4(sp)
-move.w     symbol_or_mem,-(sp)          subq.[wl]  #6,sp
+move.w     symbol_or_mem[+-N],-(sp)    ->    move.w     symbol_or_mem[+-N],-(sp)      ; Saves 4 cycles
+sub*.[wl]  #2,sp                             move.w     symbol_or_mem[+-M],-4(sp)
+move.w     symbol_or_mem[+-M],-(sp)          subq.w     #6,sp
 sub*.[wl]  #2,sp
-Where:
- symbol_or_mem[.wl][+-N][.bwl]
 ```
 
 ```asm
@@ -3100,7 +3098,7 @@ Pushing word memory values into stack with word adjustments for ABI long args co
 move.w  symbol_or_mem[+-N],-(sp)   ->   move.w    symbol_or_mem[+-N],-(sp)     ; Saves 4 cycles
 sub*.s  #2,sp                           subq.s    #2,sp
 move.w  symbol_or_mem[+-M],-(sp)        move.w    symbol_or_mem[+-M],-(sp)
-sub*.s  #2,sp                           move.w    symbol_or_mem[+-L],-8(sp)
+sub*.s  #2,sp                           move.w    symbol_or_mem[+-L],-4(sp)
 move.w  symbol_or_mem[+-L],-(sp)        subq.s    #6,sp
 sub*.s  #2,sp
 ```
