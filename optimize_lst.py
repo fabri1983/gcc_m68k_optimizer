@@ -10547,6 +10547,45 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                     ]
                     return (optimized_lines, 3)
 
+    # Variable position shift left sequence to 'OR' with single bit.
+    matchA = re_match(r'^(\s*)moveq?(\.[bwl])?(\s+)#1(?:\.[bwl])?,\s*(%d[0-7])', line_A)
+    if matchA:
+        dM = matchA.group(4)
+
+        # Variable position shift left sequence from a reg to 'OR' with single bit.
+        # move[q].s  #1,dM       ->    bset   dN,dP             ; Saves 8 + 2*N cycles. Where N = dN.
+        # lsl.s      dN,dM
+        # or.s       dM,dP
+        # Ensure dM is not used anymore or cleared/overwritten before use.
+        matchB = re_match(r'^\s*lsl\.[bwl]\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+        if matchB and dM != matchB.group(1) and dM == matchB.group(2):
+            dN = matchB.group(1)
+            matchC = re_match(r'^\s*or\.[bwl]\s+(%d[0-7]),\s*(%d[0-7])', line_C)
+            if matchC and dM == matchC.group(1) and dN == matchC.group(2):
+                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 3):
+                    dP = matchC.group(2)
+                    optimized_lines = [
+                        f'{matchA.group(1)}bset{matchA.group(3)}{dN},{dP}'
+                    ]
+                    return (optimized_lines, 3)
+
+        # Variable position shift left sequence from an immediate to 'OR' with single bit.
+        # move[q].s  #1,dM       ->    bset   #imm,dP           ; Saves 8 + 2*N cycles. Where N = imm.
+        # lsl.s      #imm,dM
+        # or.s       dM,dP
+        # Ensure dM is not used anymore or cleared/overwritten before use.
+        matchB = re_match(r'^\s*lsl\.[bwl]\s+#(\d+),\s*(%d[0-7])', line_B)
+        if matchB and dM == matchB.group(2):
+            imm = parseConstantUnsigned(matchB.group(1))
+            matchC = re_match(r'^\s*or\.[bwl]\s+(%d[0-7]),\s*(%d[0-7])', line_C)
+            if matchC and dM == matchC.group(1) and dM != matchC.group(2):
+                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 3):
+                    dP = matchC.group(2)
+                    optimized_lines = [
+                        f'{matchA.group(1)}bset{matchA.group(3)}#{imm},{dP}'
+                    ]
+                    return (optimized_lines, 3)
+
     # Copying from SP into a data reg and consecutively modifying the same data reg with consecutive elements from SP.
     # move.s1       disp1(sp),dN     ->    lea           disp1(sp),aN        ; Saves 4 cycles.
     # <instr_2>.s2  disp2(sp),dN           move.s1       (aN)[+],dN
@@ -11841,7 +11880,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 n = 16-val
                 if s == 'l':
                     n = 32-val
-                mask = -(2 ** (n - 1))
+                mask = -(2 ** (n - 1))  # -(2^(n-1))
                 dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines, 2)[0]
                 is_dM_free_after_use = True
                 if dM is None:
@@ -14247,80 +14286,90 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
 
     if IS_MOVEQ_OR_MOVE_IMM_INSTRUCTION_REGEX.match(line_A) and IS_ROL_INSTRUCTION_REGEX.match(line_B):
 
-        matchA = re_match(r'^(\s*)(moveq|move)(?:\.[bwl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
+        matchA = re_match(r'^(\s*)(moveq|move)(\.[bwl])?(\s+)#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            dM = matchA.group(5)
-            val = parseConstantSigned(matchA.group(4), 8)
+            dM = matchA.group(6)
+            val = parseConstantUnsigned(matchA.group(5))
 
-            # 0 <= x <= 7
-            # moveq    #8+x,dM    ->    ror.w   #8-x,dN      ; Saves 4+4*x cycles. Wrong flags, dM different
-            # rol.w    dM,dN
-            matchB = re_match(r'^(\s*)(rol)\.w(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 0 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}ror.w{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 0 <= (val-8) <= 7:
 
-            # 1 <= x <= 7
-            # moveq    #8+x,dM    ->    swap    dN           ; Saves 4*x cycles. Wrong flags, dM different
-            # rol.l    dM,dN            ror.l   #8-x,dN
-            matchB = re_match(r'^(\s*)(rol)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ror.l{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 0 <= x <= 7
+                # moveq    #8+x,dM    ->    ror.w   #8-x,dN      ; Saves 4+4*x cycles. Wrong flags, dM different
+                # rol.w    dM,dN
+                matchB = re_match(r'^\s*rol\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 0 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}ror.w{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #16,dM     ->    swap    dN           ; Saves 40 cycles. Wrong flags, dM different
-            # rol.l    dM,dN
-            matchB = re_match(r'^(\s*)(rol)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 16 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 1 <= (val-8) <= 7:
 
-            # 1 <= x <= 7
-            # moveq    #16+x,dM   ->    swap    dN           ; Saves 32 cycles. Wrong flags, dM different
-            # rol.l    dM,dN            rol.l   #x,dN
-            matchB = re_match(r'^(\s*)(rol)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}rol.l{matchA.group(3)}#{x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 1 <= x <= 7
+                # moveq    #8+x,dM    ->    swap    dN           ; Saves 4*x cycles. Wrong flags, dM different
+                # rol.l    dM,dN            ror.l   #8-x,dN
+                matchB = re_match(r'^\s*rol\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ror.l{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 8 <= x <= 15
-            # moveq    #16+x,dM   ->    ror.l   #16-x,dN     ; Saves 4+4*x cycles. Wrong flags, dM different
-            # rol.l    dM,dN
-            matchB = re_match(r'^(\s*)(rol)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 8 <= x <= 15 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}ror.l{matchA.group(3)}#{16-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 16:
+
+                # moveq    #16,dM     ->    swap    dN           ; Saves 40 cycles. Wrong flags, dM different
+                # rol.l    dM,dN
+                matchB = re_match(r'^\s*rol\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 16 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 1 <= (val-16) <= 7:
+
+                # 1 <= x <= 7
+                # moveq    #16+x,dM   ->    swap    dN           ; Saves 32 cycles. Wrong flags, dM different
+                # rol.l    dM,dN            rol.l   #x,dN
+                matchB = re_match(r'^\s*rol\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}rol.l{matchA.group(4)}#{x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 8 <= (val-16) <= 15:
+
+                # 8 <= x <= 15
+                # moveq    #16+x,dM   ->    ror.l   #16-x,dN     ; Saves 4+4*x cycles. Wrong flags, dM different
+                # rol.l    dM,dN
+                matchB = re_match(r'^\s*rol\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 8 <= x <= 15 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}ror.l{matchA.group(4)}#{16-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
     ############################################################################
     # Rotates Right
@@ -14328,307 +14377,388 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
 
     if IS_MOVEQ_OR_MOVE_IMM_INSTRUCTION_REGEX.match(line_A) and IS_ROR_INSTRUCTION_REGEX.match(line_B):
 
-        matchA = re_match(r'^(\s*)(moveq|move)(?:\.[bwl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
+        matchA = re_match(r'^(\s*)(moveq|move)(\.[bwl])?(\s+)#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            dM = matchA.group(5)
-            val = parseConstantSigned(matchA.group(4), 8)
+            dM = matchA.group(6)
+            val = parseConstantUnsigned(matchA.group(5))
 
-            # 0 <= x <= 7
-            # moveq    #8+x,dM    ->    rol.w   #8-x,dN      ; Saves 4+4*x cycles. Wrong flags, dM different
-            # ror.w    dM,dN
-            matchB = re_match(r'^(\s*)(ror)\.w(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 0 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}rol.w{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 0 <= (val-8) <= 7:
 
-            # 1 <= x <= 7
-            # moveq    #8+x,dM    ->    swap    dN           ; Saves 4*x cycles. Wrong flags, dM different
-            # ror.l    dM,dN            rol.l   #8-x,dN
-            matchB = re_match(r'^(\s*)(ror)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}rol.l{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 0 <= x <= 7
+                # moveq    #8+x,dM    ->    rol.w   #8-x,dN      ; Saves 4+4*x cycles. Wrong flags, dM different
+                # ror.w    dM,dN
+                matchB = re_match(r'^\s*ror\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 0 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}rol.w{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #16,dM     ->    swap    dN           ; Saves 40 cycles. Wrong flags, dM different
-            # ror.l    dM,dN
-            matchB = re_match(r'^(\s*)(ror)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 16 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 1 <= (val-8) <= 7:
 
-            # 1 <= x <= 7
-            # moveq    #16+x,dM   ->    swap    dN           ; Saves 32 cycles. Wrong flags, dM different
-            # ror.l    dM,dN            ror.l   #x,dN
-            matchB = re_match(r'^(\s*)(ror)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ror.l{matchA.group(3)}#{x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 1 <= x <= 7
+                # moveq    #8+x,dM    ->    swap    dN           ; Saves 4*x cycles. Wrong flags, dM different
+                # ror.l    dM,dN            rol.l   #8-x,dN
+                matchB = re_match(r'^\s*ror\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}rol.l{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 8 <= x <= 15
-            # moveq    #16+x,dM   ->    rol.l   #16-x,dN     ; Saves 4+4*x cycles. Wrong flags, dM different
-            # ror.l    dM,dN
-            matchB = re_match(r'^(\s*)(ror)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 8 <= x <= 15 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}rol.l{matchA.group(3)}#{16-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 16:
+
+                # moveq    #16,dM     ->    swap    dN           ; Saves 40 cycles. Wrong flags, dM different
+                # ror.l    dM,dN
+                matchB = re_match(r'^\s*ror\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 16 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 1 <= (val-16) <= 7:
+
+                # 1 <= x <= 7
+                # moveq    #16+x,dM   ->    swap    dN           ; Saves 32 cycles. Wrong flags, dM different
+                # ror.l    dM,dN            ror.l   #x,dN
+                matchB = re_match(r'^\s*ror\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ror.l{matchA.group(4)}#{x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 8 <= (val-16) <= 15:
+
+                # 8 <= x <= 15
+                # moveq    #16+x,dM   ->    rol.l   #16-x,dN     ; Saves 4+4*x cycles. Wrong flags, dM different
+                # ror.l    dM,dN
+                matchB = re_match(r'^\s*ror\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 8 <= x <= 15 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}rol.l{matchA.group(4)}#{16-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
     ############################################################################
     # Logical Shift Left and Arithmetic Shift Left
-    # All lsl peephole optimizations also apply to asl
+    # Almost all lsl peephole optimizations also apply to asl
     ############################################################################
 
     if IS_MOVEQ_OR_MOVE_IMM_INSTRUCTION_REGEX.match(line_A) and (IS_LSL_INSTRUCTION_REGEX.match(line_B) or IS_ASL_INSTRUCTION_REGEX.match(line_B)):
 
-        matchA = re_match(r'^(\s*)(moveq|move)(?:\.[bwl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
+        matchA = re_match(r'^(\s*)(moveq|move)(\.[bwl])?(\s+)#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            dM = matchA.group(5)
-            val = parseConstantSigned(matchA.group(4), 8)
+            dM = matchA.group(6)
+            val = parseConstantUnsigned(matchA.group(5))
 
-            # 1 <= x <= 47
-            # moveq    #8+x,dM    ->    clr.b    dN             ; Saves 18+2*x cycles. Wrong flags, dM different
-            # lsl.b    dM,dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.b(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 1 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.b{matchA.group(3)}{dN}'
-                    ]
+            if val == 1:
+
+                # Variable position shift left sequence from a reg.
+                # move[q].s  #1,dM       ->    move[q].s  #0,dM           ; Saves 2*N cycles. Where N = dN.
+                # lsl.s      dN,dM             bset       dN,dM
+                matchB = re_match(r'^\s*lsl\.[bwl]\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM != matchB.group(1) and dM == matchB.group(2):
+                    dN = matchB.group(1)
+                    optimized_lines = []
+                    if matchA.group(2) == 'moveq':
+                        optimized_lines = [
+                            f'{matchA.group(1)}moveq{matchA.group(4)}#0,{dM}',
+                            f'{matchA.group(1)}bset{matchA.group(4)}{dN},{dM}'
+                        ]
+                    else:  # move.s
+                        optimized_lines = [
+                            line_A.replace('#1', '#0', 1),
+                            f'{matchA.group(1)}bset{matchA.group(4)}{dN},{dM}'
+                        ]
                     return (optimized_lines, 2)
 
-            # moveq    #9,dM      ->    move.b   dN,-(sp)       ; Saves 4 cycles. Wrong flags, dM different
-            # lsl.w    dM,dN            move.w   (sp)+,dN
-            #                           clr.b    dN
-            #                           add.w    dN,dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.w(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 9 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}move.b{matchA.group(3)}{dN},-(%sp)',
-                        f'{matchA.group(1)}move.w{matchA.group(3)}(%sp)+,{dN}',
-                        f'{matchA.group(1)}clr.b{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}'
-                    ]
+                # Variable position shift left sequence from an immediate.
+                # move[q].s  #1,dM       ->    move[q].s  #pow,dM         ; Saves 6 + 2*N cycles. Where N = imm.
+                # lsl.s      #imm,dM
+                # Where pow = 2^imm. If pow < 128 use move[q].s else move.l.
+                matchB = re_match(r'^\s*lsl\.[bwl]\s+#(\d+),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(2):
+                    imm = parseConstantUnsigned(matchB.group(1))
+                    pow = 2**imm  # 2^imm
+                    optimized_lines = []
+                    if matchA.group(2) == 'moveq':
+                        if pow < 128:
+                            optimized_lines = [
+                                f'{matchA.group(1)}moveq{matchA.group(4)}#{pow},{dM}'
+                            ]
+                        else:  # pow >= 128
+                            optimized_lines = [
+                                f'{matchA.group(1)}move.l{matchA.group(4)}#{pow},{dM}'
+                            ]
+                    else:  # move.s
+                        optimized_lines = [
+                            line_A.replace('1', str(pow), 1)
+                        ]
                     return (optimized_lines, 2)
 
-            # 2 <= x <= 7
-            # moveq    #8+x,dM    ->    ror.w    #8-x,dN        ; Saves 4*x-4 cycles. Wrong flags, dM different
-            # lsl.w    dM,dN            andi.w   #~((1<<(8+x))-1),dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.w(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 2 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}ror.w{matchA.group(3)}#{8-x},{dN}',
-                        f'{matchA.group(1)}andi.w{matchA.group(3)}#{mask},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 1 <= (val-8) <= 47:
 
-            # 0 <= x <= 47
-            # moveq    #16+x,dM   ->    clr.w    dN             ; Saves 38+2*x cycles. Wrong flags, dM different
-            # lsl.w    dM,dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.w(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 0 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 1 <= x <= 47
+                # moveq    #8+x,dM    ->    clr.b    dN             ; Saves 18+2*x cycles. Wrong flags, dM different
+                # lsl.b    dM,dN
+                matchB = re_match(r'^\s*[al]sl\.b\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 1 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.b{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 3 <= x <= 7
-            # moveq    #8+x,dM    ->    swap     dN             ; Saves 4*x-8 cycles. Wrong flags, dM different
-            # lsl.l    dM,dN            ror.l    #8-x,dN
-            #                           andi.w   #~((1<<(8+x))-1),dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 3 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ror.l{matchA.group(3)}#{8-x},{dN}',
-                        f'{matchA.group(1)}andi.w{matchA.group(3)}#{mask},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 9:
 
-            # moveq    #16,dM     ->    swap     dN             ; Saves 36 cycles. Wrong flags, dM different
-            # lsl.l    dM,dN            clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 16 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # moveq    #9,dM      ->    move.b   dN,-(sp)       ; Saves 4 cycles. Wrong flags, dM different
+                # lsl.w    dM,dN            move.w   (sp)+,dN
+                #                           clr.b    dN
+                #                           add.w    dN,dN
+                matchB = re_match(r'^\s*[al]sl\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 9 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.b{matchA.group(4)}{dN},-(%sp)',
+                            f'{matchA.group(1)}move.w{matchA.group(4)}(%sp)+,{dN}',
+                            f'{matchA.group(1)}clr.b{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #17,dM     ->    add.w    dN,dN          ; Saves 34 cycles. Wrong flags, dM different
-            # lsl.l    dM,dN            swap     dN
-            #                           clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 17 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 2 <= (val-8) <= 7:
 
-            # moveq    #18,dM     ->    add.w    dN,dN          ; Saves 32 cycles. Wrong flags, dM different
-            # lsl.l    dM,dN            add.w    dN,dN
-            #                           swap     dN
-            #                           clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 18 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 2 <= x <= 7
+                # moveq    #8+x,dM    ->    ror.w    #8-x,dN        ; Saves 4*x-4 cycles. Wrong flags, dM different
+                # lsl.w    dM,dN            andi.w   #~((1<<(8+x))-1),dN
+                matchB = re_match(r'^\s*[al]sl\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 2 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}ror.w{matchA.group(4)}#{8-x},{dN}',
+                            f'{matchA.group(1)}andi.w{matchA.group(4)}#{mask},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 3 <= x <= 7
-            # moveq    #16+x,dM   ->    lsl.w    #x,dN          ; Saves 30 cycles. dM different
-            # lsl.l    dM,dN            swap     dN
-            #                           clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 3 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}lsl.w{matchA.group(3)}#{x},{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 0 <= (val-16) <= 47:
 
-            # moveq    #24,dM     ->    move.b   dN,-(sp)       ; Saves 32 cycles. dM different
-            # lsl.l    dM,dN            move.w   (sp)+,dN
-            #                           clr.b    dN
-            #                           swap     dN
-            #                           clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 24 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}move.b{matchA.group(3)}{dN},-(%sp)',
-                        f'{matchA.group(1)}move.w{matchA.group(3)}(%sp)+,{dN}',
-                        f'{matchA.group(1)}clr.b{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 0 <= x <= 47
+                # moveq    #16+x,dM   ->    clr.w    dN             ; Saves 38+2*x cycles. Wrong flags, dM different
+                # lsl.w    dM,dN
+                matchB = re_match(r'^\s*[al]sl\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 0 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #25,dM     ->    move.b   dN,-(sp)       ; Saves 30 cycles. dM different
-            # lsl.l    dM,dN            move.w   (sp)+,dN
-            #                           clr.b    dN
-            #                           add.w    dN,dN
-            #                           swap     dN
-            #                           clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 25 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}move.b{matchA.group(3)}{dN},-(%sp)',
-                        f'{matchA.group(1)}move.w{matchA.group(3)}(%sp)+,{dN}',
-                        f'{matchA.group(1)}clr.b{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 3 <= (val-8) <= 7:
 
-            # 2 <= x <= 7
-            # moveq    #24+x,dM   ->    ror.w    #8-x,dN        ; Saves 4*x+22 cycles. dM different
-            # lsl.l    dM,dN            andi.w   #~((1<<(8+x))-1),dN
-            #                           swap     dN
-            #                           clr.w    dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 24
-                if 2 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}ror.w{matchA.group(3)}#{8-x},{dN}',
-                        f'{matchA.group(1)}andi.w{matchA.group(3)}#{mask},{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 3 <= x <= 7
+                # moveq    #8+x,dM    ->    swap     dN             ; Saves 4*x-8 cycles. Wrong flags, dM different
+                # lsl.l    dM,dN            ror.l    #8-x,dN
+                #                           andi.w   #~((1<<(8+x))-1),dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 3 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ror.l{matchA.group(4)}#{8-x},{dN}',
+                            f'{matchA.group(1)}andi.w{matchA.group(4)}#{mask},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 0 <= x <= 31
-            # moveq    #32+x,dM   ->    moveq    #0,dN          ; Saves 72+2*x cycles. Wrong flags, dM different
-            # lsl.l    dM,dN
-            matchB = re_match(r'^(\s*)(lsl|asl)\.l(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 32
-                if 0 <= x <= 31 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 16:
+
+                # moveq    #16,dM     ->    swap     dN             ; Saves 36 cycles. Wrong flags, dM different
+                # lsl.l    dM,dN            clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 16 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 17:
+
+                # moveq    #17,dM     ->    add.w    dN,dN          ; Saves 34 cycles. Wrong flags, dM different
+                # lsl.l    dM,dN            swap     dN
+                #                           clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 17 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 18:
+
+                # moveq    #18,dM     ->    add.w    dN,dN          ; Saves 32 cycles. Wrong flags, dM different
+                # lsl.l    dM,dN            add.w    dN,dN
+                #                           swap     dN
+                #                           clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 18 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 3 <= (val-16) <= 7:
+
+                # 3 <= x <= 7
+                # moveq    #16+x,dM   ->    lsl.w    #x,dN          ; Saves 30 cycles. dM different
+                # lsl.l    dM,dN            swap     dN
+                #                           clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 3 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}lsl.w{matchA.group(4)}#{x},{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 24:
+
+                # moveq    #24,dM     ->    move.b   dN,-(sp)       ; Saves 32 cycles. dM different
+                # lsl.l    dM,dN            move.w   (sp)+,dN
+                #                           clr.b    dN
+                #                           swap     dN
+                #                           clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 24 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.b{matchA.group(4)}{dN},-(%sp)',
+                            f'{matchA.group(1)}move.w{matchA.group(4)}(%sp)+,{dN}',
+                            f'{matchA.group(1)}clr.b{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 25:
+
+                # moveq    #25,dM     ->    move.b   dN,-(sp)       ; Saves 30 cycles. dM different
+                # lsl.l    dM,dN            move.w   (sp)+,dN
+                #                           clr.b    dN
+                #                           add.w    dN,dN
+                #                           swap     dN
+                #                           clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 25 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.b{matchA.group(4)}{dN},-(%sp)',
+                            f'{matchA.group(1)}move.w{matchA.group(4)}(%sp)+,{dN}',
+                            f'{matchA.group(1)}clr.b{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 2 <= (val-24) <= 7:
+
+                # 2 <= x <= 7
+                # moveq    #24+x,dM   ->    ror.w    #8-x,dN        ; Saves 4*x+22 cycles. dM different
+                # lsl.l    dM,dN            andi.w   #~((1<<(8+x))-1),dN
+                #                           swap     dN
+                #                           clr.w    dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 24
+                    if 2 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}ror.w{matchA.group(4)}#{8-x},{dN}',
+                            f'{matchA.group(1)}andi.w{matchA.group(4)}#{mask},{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 0 <= (val-32) <= 31:
+
+                # 0 <= x <= 31
+                # moveq    #32+x,dM   ->    moveq    #0,dN          ; Saves 72+2*x cycles. Wrong flags, dM different
+                # lsl.l    dM,dN
+                matchB = re_match(r'^\s*[al]sl\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 32
+                    if 0 <= x <= 31 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}moveq{matchA.group(4)}#0,{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
     ############################################################################
     # Logical Shift Right
@@ -14678,183 +14808,232 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
 
     if IS_MOVEQ_OR_MOVE_IMM_INSTRUCTION_REGEX.match(line_A) and IS_LSR_INSTRUCTION_REGEX.match(line_B):
 
-        matchA = re_match(r'^(\s*)(moveq|move)(?:\.[bwl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
+        matchA = re_match(r'^(\s*)(moveq|move)(\.[bwl])?(\s+)#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            dM = matchA.group(5)
-            val = parseConstantSigned(matchA.group(4), 8)
+            dM = matchA.group(6)
+            val = parseConstantUnsigned(matchA.group(5))
 
-            # 1 <= x <= 47
-            # moveq    #8+x,dM    ->    clr.b    dN        ; Saves 18+2*x cycles. Wrong flags, dM different
-            # lsr.b    dM,dN
-            matchB = re_match(r'^(\s*)(lsr\.b)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 1 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.b{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 1 <= (val-8) <= 47:
 
-            # 2 <= x <= 6
-            # moveq    #8+x,dM    ->    andi.w   #~((1<<(8+x))-1),dN    ; Saves 4*x-4 cycles. Wrong flags, dM different
-            # lsr.w    dM,dN            rol.w    #8-x,dN
-            matchB = re_match(r'^(\s*)(lsr\.w)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 2 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}andi.w{matchA.group(3)}#{mask},{dN}',
-                        f'{matchA.group(1)}rol.w{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 1 <= x <= 47
+                # moveq    #8+x,dM    ->    clr.b    dN        ; Saves 18+2*x cycles. Wrong flags, dM different
+                # lsr.b    dM,dN
+                matchB = re_match(r'^\s*lsr\.b\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 1 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.b{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #15,dM     ->    add.w    dN,dN     ; Saves 28 cycles. Wrong flags, dM different
-            # lsr.w    dM,dN            subx.w   dN,dN
-            #                           neg.w    dN
-            matchB = re_match(r'^(\s*)(lsr\.w)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 15 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}subx.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}neg.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 2 <= (val-8) <= 6:
 
-            # 0 <= x <= 47
-            # moveq    #16+x,dM   ->    clr.w    dN        ; Saves 38+2*x cycles. Wrong flags, dM different
-            # lsr.w    dM,dN
-            matchB = re_match(r'^(\s*)(lsr\.w)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 0 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 2 <= x <= 6
+                # moveq    #8+x,dM    ->    andi.w   #~((1<<(8+x))-1),dN    ; Saves 4*x-4 cycles. Wrong flags, dM different
+                # lsr.w    dM,dN            rol.w    #8-x,dN
+                matchB = re_match(r'^\s*lsr\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 2 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}andi.w{matchA.group(4)}#{mask},{dN}',
+                            f'{matchA.group(1)}rol.w{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 3 <= x <= 7
-            # moveq    #8+x,dM    ->    andi.w   #~((1<<(8+x))-1),dN    ; Saves 4*x-8 cycles. Wrong flags, dM different
-            # lsr.l    dM,dN            swap     dN
-            #                           rol.l    #8-x,dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 3 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}andi.w{matchA.group(3)}#{mask},{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}rol.l{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 15:
 
-            # moveq    #16,dM     ->    clr.w    dN        ; Saves 36 cycles. Wrong flags, dM different
-            # lsr.l    dM,dN            swap     dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 16 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # moveq    #15,dM     ->    add.w    dN,dN     ; Saves 28 cycles. Wrong flags, dM different
+                # lsr.w    dM,dN            subx.w   dN,dN
+                #                           neg.w    dN
+                matchB = re_match(r'^\s*lsr\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 15 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}subx.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}neg.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 1 <= x <= 7
-            # moveq    #16+x,dM   ->    clr.w    dN        ; Saves 30 cycles. dM different
-            # lsr.l    dM,dN            swap     dN
-            #                           lsr.w    #x,dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}lsr.w{matchA.group(3)}#{x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 0 <= (val-16) <= 47:
 
-            # moveq    #24,dM     ->    swap     dN        ; Saves 36 cycles. Wrong flags, dM different
-            # lsr.l    dM,dN            move.w   dN,-(sp)
-            #                           moveq    #0,dN
-            #                           move.b   (sp)+,dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 24 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}move.w{matchA.group(3)}{dN},-(%sp)',
-                        f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}',
-                        f'{matchA.group(1)}move.b{matchA.group(3)}(%sp)+,{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 0 <= x <= 47
+                # moveq    #16+x,dM   ->    clr.w    dN        ; Saves 38+2*x cycles. Wrong flags, dM different
+                # lsr.w    dM,dN
+                matchB = re_match(r'^\s*lsr\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 0 <= x <= 47 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 1 <= x <= 6
-            # moveq    #24+x,dM   ->    clr.w    dN        ; Saves 4*x+22 cycles. dM different
-            # lsr.l    dM,dN            swap     dN
-            #                           andi.w   #~((1<<(8+x))-1),dN
-            #                           rol.w    #8-x,dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 24
-                if 1 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
-                    optimized_lines = [
-                        f'{matchA.group(1)}clr.w{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}andi.w{matchA.group(3)}#{mask},{dN}',
-                        f'{matchA.group(1)}rol.w{matchA.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 3 <= (val-8) <= 7:
 
-            # moveq    #31,dM     ->    add.l    dN,dN     ; Saves 58 cycles. Wrong flags, dM different
-            # lsr.l    dM,dN            moveq    #0,dN
-            #                           addx.w   dN,dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 31 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}add.l{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}',
-                        f'{matchA.group(1)}addx.w{matchA.group(3)}{dN},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 3 <= x <= 7
+                # moveq    #8+x,dM    ->    andi.w   #~((1<<(8+x))-1),dN    ; Saves 4*x-8 cycles. Wrong flags, dM different
+                # lsr.l    dM,dN            swap     dN
+                #                           rol.l    #8-x,dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 3 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}andi.w{matchA.group(4)}#{mask},{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}rol.l{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 0 <= x <= 31
-            # moveq    #32+x,dM   ->    moveq    #0,dN     ; Saves 72+2*x cycles. Wrong flags, dM different
-            # lsr.l    dM,dN
-            matchB = re_match(r'^(\s*)(lsr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 32
-                if 0 <= x <= 31 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 16:
+
+                # moveq    #16,dM     ->    clr.w    dN        ; Saves 36 cycles. Wrong flags, dM different
+                # lsr.l    dM,dN            swap     dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 16 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 1 <= (val-16) <= 7:
+
+                # 1 <= x <= 7
+                # moveq    #16+x,dM   ->    clr.w    dN        ; Saves 30 cycles. dM different
+                # lsr.l    dM,dN            swap     dN
+                #                           lsr.w    #x,dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}lsr.w{matchA.group(4)}#{x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 24:
+
+                # moveq    #24,dM     ->    swap     dN        ; Saves 36 cycles. Wrong flags, dM different
+                # lsr.l    dM,dN            move.w   dN,-(sp)
+                #                           moveq    #0,dN
+                #                           move.b   (sp)+,dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 24 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}move.w{matchA.group(4)}{dN},-(%sp)',
+                            f'{matchA.group(1)}moveq{matchA.group(4)}#0,{dN}',
+                            f'{matchA.group(1)}move.b{matchA.group(4)}(%sp)+,{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 1 <= (val-24) <= 6:
+
+                # 1 <= x <= 6
+                # moveq    #24+x,dM   ->    clr.w    dN        ; Saves 4*x+22 cycles. dM different
+                # lsr.l    dM,dN            swap     dN
+                #                           andi.w   #~((1<<(8+x))-1),dN
+                #                           rol.w    #8-x,dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 24
+                    if 1 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        mask = ~((1<<(8+x))-1) & 0xFFFF  # Ensure 16-bit mask
+                        optimized_lines = [
+                            f'{matchA.group(1)}clr.w{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}andi.w{matchA.group(4)}#{mask},{dN}',
+                            f'{matchA.group(1)}rol.w{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 31:
+
+                # moveq    #31,dM     ->    add.l    dN,dN     ; Saves 58 cycles. Wrong flags, dM different
+                # lsr.l    dM,dN            moveq    #0,dN
+                #                           addx.w   dN,dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 31 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}add.l{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}moveq{matchA.group(4)}#0,{dN}',
+                            f'{matchA.group(1)}addx.w{matchA.group(4)}{dN},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 0 <= (val-32) <= 31:
+
+                # 0 <= x <= 31
+                # moveq    #32+x,dM   ->    moveq    #0,dN     ; Saves 72+2*x cycles. Wrong flags, dM different
+                # lsr.l    dM,dN
+                matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 32
+                    if 0 <= x <= 31 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}moveq{matchA.group(4)}#0,{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val in {128,256,512,1024,2048,4096,8192,16384,32768}:
+
+                # Variable position shift right sequence from an immediate power of 2.
+                # move.l   #pow2,dM   ->    subi.w   #exp,dN         ; Saves 2*N cycles. Where N = dN. Leaves dN different.
+                # lsr.l    dN,dM            neg.w    dN  <-- use word since bset applies mod 32 over it
+                #                           moveq    #0,dM
+                #                           bset     dN,dM
+                # Where pow2 >= 128, otherwise if instruction is moveq then we can't out perform it by this optimization.
+                # We assume the compiler makes dN <= log2(pow2).
+                # Where exp = log2(pow2).
+                # Only saves cycles when dN > 2. But if exp <= 8 then it saves cycles when dN > 1.
+                # Ensure dN is not used anymore or cleared/overwritten before use. 
+                if matchA.group(2) == 'move' and matchA.group(3) == ".l":
+                    exp = val.bit_length() - 1  # val is a power of 2
+                    matchB = re_match(r'^\s*lsr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                    if matchB and dM != matchB.group(1) and dM == matchB.group(2):
+                        dN = matchB.group(1)
+                        if not is_reg_used_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2):
+                            sub_instr = 'subq' if exp <= 8 else 'subi'
+                            optimized_lines = [
+                                f'{matchA.group(1)}{sub_instr}.w{matchA.group(4)}#{exp},{dN}',
+                                f'{matchA.group(1)}neg.w{matchA.group(4)}{dN}',
+                                f'{matchA.group(1)}moveq{matchA.group(4)}#0,{dM}',
+                                f'{matchA.group(1)}bset{matchA.group(4)}{dN},{dM}'
+                            ]
+                            return (optimized_lines, 2)
 
     ############################################################################
     # Arithmetic Shift Right
@@ -14862,143 +15041,159 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
 
     if IS_MOVEQ_OR_MOVE_IMM_INSTRUCTION_REGEX.match(line_A) and IS_ASR_INSTRUCTION_REGEX.match(line_B):
 
-        matchA = re_match(r'^(\s*)(moveq|move)(?:\.[bwl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
+        matchA = re_match(r'^(\s*)(moveq|move)(\.[bwl])?(\s+)#(\d+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            dM = matchA.group(5)
-            val = parseConstantSigned(matchA.group(4), 8)
+            dM = matchA.group(6)
+            val = parseConstantUnsigned(matchA.group(5))
 
-            # 2 <= x <= 6
-            # moveq    #8+x,dM    ->    ext.l  dN          ; Saves 4*x-6 cycles. Wrong flags, dM different. High word of dN different
-            # asr.w    dM,dN            swap   dN
-            #                           rol.l  #8-x,dN
-            matchB = re_match(r'^(\s*)(asr\.w)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 8
-                if 2 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}rol.l{matchB.group(3)}#{8-x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 2 <= (val-8) <= 6:
 
-            # 0 <= x <= 48
-            # moveq    #15+x,dM   ->    add.w  dN,dN       ; Saves 32+2*x cycles. Wrong flags, dM different
-            # asr.w    dM,dM            subx.w dN,dN
-            matchB = re_match(r'^(\s*)(asr\.w)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 15
-                if 0 <= x <= 48 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}add.w{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}subx.w{matchB.group(3)}{dN},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 2 <= x <= 6
+                # moveq    #8+x,dM    ->    ext.l  dN          ; Saves 4*x-6 cycles. Wrong flags, dM different. High word of dN different
+                # asr.w    dM,dN            swap   dN
+                #                           rol.l  #8-x,dN
+                matchB = re_match(r'^\s*asr\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 8
+                    if 2 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}rol.l{matchA.group(4)}#{8-x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #16,dM     ->    swap   dN          ; Saves 36 cycles. Wrong flags, dM different
-            # asr.l    dM,dN            ext.l  dN
-            matchB = re_match(r'^(\s*)(asr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 16 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 0 <= (val-15) <= 48:
 
-            # 1 <= x <= 7
-            # moveq    #16+x,dM   ->    swap   dN          ; Saves 30 cycles. dM different
-            # asr.l    dM,dN            ext.l  dN
-            #                           asr.w  #x,dN
-            matchB = re_match(r'^(\s*)(asr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 16
-                if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}asr.w{matchB.group(3)}#{x},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 0 <= x <= 48
+                # moveq    #15+x,dM   ->    add.w  dN,dN       ; Saves 32+2*x cycles. Wrong flags, dM different
+                # asr.w    dM,dM            subx.w dN,dN
+                matchB = re_match(r'^\s*asr\.w\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 15
+                    if 0 <= x <= 48 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}add.w{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}subx.w{matchA.group(4)}{dN},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # moveq    #24,dM     ->    swap   dN          ; Saves 28 cycles. dM different
-            # asr.l    dM,dN            ext.l  dN
-            #                           move.w dN,-(sp)
-            #                           move.b (sp)+,dN
-            #                           ext.w  dN
-            matchB = re_match(r'^(\s*)(asr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 24 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}move.w{matchA.group(3)}{dN},-(%sp)',
-                        f'{matchA.group(1)}move.b{matchA.group(3)}(%sp)+,{dN}',
-                        f'{matchA.group(1)}ext.w{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if val == 16:
 
-            # moveq    #25,dM     ->    swap   dN          ; Saves 26 cycles. dM different
-            # asr.l    dM,dN            ext.l  dN
-            #                           moveq  #9,dM
-            #                           asr.w  dM,dN
-            matchB = re_match(r'^(\s*)(asr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if val == 25 and matchB and dM == matchB.group(4):
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}moveq{matchA.group(3)}#9,{dM}',
-                        f'{matchA.group(1)}asr.w{matchB.group(3)}{dM},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # moveq    #16,dM     ->    swap   dN          ; Saves 36 cycles. Wrong flags, dM different
+                # asr.l    dM,dN            ext.l  dN
+                matchB = re_match(r'^\s*asr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 16 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
-            # 2 <= x <= 6
-            # moveq    #24+x,dM   ->    swap   dN          ; Saves 20+4*x cycles. dM different
-            # asr.l    dM,dN            ext.l  dN
-            #                           swap   dN
-            #                           rol.l  #8-x,dN
-            #                           ext.l  dN
-            matchB = re_match(r'^(\s*)(asr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 24
-                if 2 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}swap{matchA.group(3)}{dN}',
-                        f'{matchA.group(1)}rol.l{matchB.group(3)}#{8-x},{dN}',
-                        f'{matchA.group(1)}ext.l{matchA.group(3)}{dN}'
-                    ]
-                    return (optimized_lines, 2)
+            if 1 <= (val-16) <= 7:
 
-            # 0 <= x <= 32
-            # moveq    #31+x,dM   ->    add.l  dN,dN       ; Saves 58+2*x cycles. Wrong flags, dM different
-            # asr.l    dM,dN            subx.l dN,dN
-            matchB = re_match(r'^(\s*)(asr\.l)(\s+)(%d[0-7]),\s*(%d[0-7])', line_B)
-            if matchB and dM == matchB.group(4):
-                x = val - 31
-                if 0 <= x <= 32 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
-                    dN = matchB.group(5)
-                    if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
-                    optimized_lines = [
-                        f'{matchA.group(1)}add.l{matchA.group(3)}{dN},{dN}',
-                        f'{matchA.group(1)}subx.l{matchB.group(3)}{dN},{dN}'
-                    ]
-                    return (optimized_lines, 2)
+                # 1 <= x <= 7
+                # moveq    #16+x,dM   ->    swap   dN          ; Saves 30 cycles. dM different
+                # asr.l    dM,dN            ext.l  dN
+                #                           asr.w  #x,dN
+                matchB = re_match(r'^\s*asr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 16
+                    if 1 <= x <= 7 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}asr.w{matchA.group(4)}#{x},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 24:
+
+                # moveq    #24,dM     ->    swap   dN          ; Saves 28 cycles. dM different
+                # asr.l    dM,dN            ext.l  dN
+                #                           move.w dN,-(sp)
+                #                           move.b (sp)+,dN
+                #                           ext.w  dN
+                matchB = re_match(r'^\s*asr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 24 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}move.w{matchA.group(4)}{dN},-(%sp)',
+                            f'{matchA.group(1)}move.b{matchA.group(4)}(%sp)+,{dN}',
+                            f'{matchA.group(1)}ext.w{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if val == 25:
+
+                # moveq    #25,dM     ->    swap   dN          ; Saves 26 cycles. dM different
+                # asr.l    dM,dN            ext.l  dN
+                #                           moveq  #9,dM
+                #                           asr.w  dM,dN
+                matchB = re_match(r'^\s*asr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if val == 25 and matchB and dM == matchB.group(1):
+                    if not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}moveq{matchA.group(4)}#9,{dM}',
+                            f'{matchA.group(1)}asr.w{matchA.group(4)}{dM},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 2 <= (val-24) <= 6:
+
+                # 2 <= x <= 6
+                # moveq    #24+x,dM   ->    swap   dN          ; Saves 20+4*x cycles. dM different
+                # asr.l    dM,dN            ext.l  dN
+                #                           swap   dN
+                #                           rol.l  #8-x,dN
+                #                           ext.l  dN
+                matchB = re_match(r'^\s*asr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 24
+                    if 2 <= x <= 6 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}swap{matchA.group(4)}{dN}',
+                            f'{matchA.group(1)}rol.l{matchA.group(4)}#{8-x},{dN}',
+                            f'{matchA.group(1)}ext.l{matchA.group(4)}{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+            if 0 <= (val-31) <= 32:
+
+                # 0 <= x <= 32
+                # moveq    #31+x,dM   ->    add.l  dN,dN       ; Saves 58+2*x cycles. Wrong flags, dM different
+                # asr.l    dM,dN            subx.l dN,dN
+                matchB = re_match(r'^\s*asr\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
+                if matchB and dM == matchB.group(1):
+                    x = val - 31
+                    if 0 <= x <= 32 and not is_reg_used_before_overwritten_or_cleared_afterwards(dM, i_line, lines, modified_lines, 2):
+                        dN = matchB.group(2)
+                        if_reg_not_used_anymore_then_remove_from_push_pop(dM, i_line, lines, modified_lines, 2)
+                        optimized_lines = [
+                            f'{matchA.group(1)}add.l{matchA.group(4)}{dN},{dN}',
+                            f'{matchA.group(1)}subx.l{matchA.group(4)}{dN},{dN}'
+                        ]
+                        return (optimized_lines, 2)
 
     return (None, 0)
 
@@ -15967,7 +16162,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         val = parseConstantUnsigned(match.group(4))
         if 0 <= val <= 15:
             dN = match.group(5)
-            m = 2**val
+            m = 2**val  # 2^val
             optimized_line = f'{match.group(1)}ori.w{match.group(3)}#{m},{dN}'
             return ([optimized_line], True)
 
@@ -16417,7 +16612,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # lea     val(aN),aN     ->   addq.w #val,aN       ; Saves 0 cycles. Instruction is 2 bytes smaller.
     # If -8 <= val <= -1
     # lea     val(aN),aN     ->   subq.w #-val,aN      ; Saves 0 cycles. Instruction is 2 bytes smaller.
-    match = re_match(r'^(\s*)lea(\s+)(-?\d+|0[xX][0-9a-fA-F]+)\((%a[0-7]|%sp)\),\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)lea(\s+)(-?\d+)\((%a[0-7]|%sp)\),\s*(%a[0-7]|%sp)', line)
     if match:
         aN = match.group(4)
         if aN == match.group(5):
@@ -16437,7 +16632,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
         # If 1 <= x <= 3
         # rol.b   #4+x,dN   ->   ror.b   #4-x,dN   ; Saves 4*x cycles. Wrong flags
-        match = re_match(r'^(\s*)rol\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+),\s*(%d[0-7])', line)
+        match = re_match(r'^(\s*)rol\.b(\s+)#(-?\d+),\s*(%d[0-7])', line)
         if match:
             val_str = match.group(3)
             n = parseConstantUnsigned(val_str)
@@ -16450,7 +16645,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
         # If 1 <= x <= 3
         # ror.b   #4+x,dN   ->   rol.b   #4-x,dN   ; Saves 4*x cycles. Wrong flags
-        match = re_match(r'^(\s*)ror\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+),\s*(%d[0-7])', line)
+        match = re_match(r'^(\s*)ror\.b(\s+)#(-?\d+),\s*(%d[0-7])', line)
         if match:
             val_str = match.group(3)
             n = parseConstantUnsigned(val_str)
@@ -16770,7 +16965,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         # divu[.w]  #1<<x,dN  ->   lsr.l  #x,dN      ; Saves [66,126]-2*x cycles.
         match = re_match(r'^(\s*)divu(\.w)?(\s+)#(\d+),\s*(%d[0-7])', line)
         if match:
-            power_of_2 = [2,4,8,16,32,64,128,256]
+            power_of_2 = {2,4,8,16,32,64,128,256}
             n = parseConstantUnsigned(match.group(4))
             if n in power_of_2:
                 x = 0
@@ -16831,7 +17026,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         #                             rol.l   #8-x,dN
         match = re_match(r'^(\s*)divu(\.w)?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+),\s*(%d[0-7])', line)
         if match:
-            power_of_2 = [2048,4096,8192,16384,32768]
+            power_of_2 = {2048,4096,8192,16384,32768}
             n = parseConstantUnsigned(match.group(4))
             if n in power_of_2:
                 x = 0

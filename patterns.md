@@ -7,9 +7,9 @@
 | [`optimizeSingleLine_MovemWithSingleRegister`](#optimizesingleline_movemwithsingleregister) | 4 |
 | [`optimizeSingleLine_Peepholes`](#optimizesingleline_peepholes) | 101 |
 | [`optimizeMultiLines_SymbolOrMemByOffset`](#optimizemultilines_symbolormembyoffset) | 1 |
-| [`optimizeMultiLines_2`](#optimizemultilines_2) | 150 |
+| [`optimizeMultiLines_2`](#optimizemultilines_2) | 153 |
 | [`optimizeMultiLines_3`](#optimizemultilines_3) | 37 |
-| [`optimizeMultiLines_4`](#optimizemultilines_4) | 41 |
+| [`optimizeMultiLines_4`](#optimizemultilines_4) | 45 |
 | [`optimizeMultiLines_5`](#optimizemultilines_5) | 23 |
 | [`optimizeMultiLines_6`](#optimizemultilines_6) | 16 |
 | [`optimizeMultiLines_7`](#optimizemultilines_7) | 9 |
@@ -17,8 +17,8 @@
 | [`muls_high_word_important`](#muls_high_word_important) | 35 |
 | [`mulu_high_word_important`](#mulu_high_word_important) | 26 |
 | [`muls_high_word_not_important`](#muls_high_word_not_important) | 46 |
-| [`mulu_high_word_not_important`](#mulu_high_word_not_important) | 48 |
-| **Total** | **553** |
+| [`mulu_high_word_not_important`](#mulu_high_word_not_important) | 113 |
+| **Total** | **625** |
 
 ---
 
@@ -1612,6 +1612,18 @@ ror.l    dM,dN
 ```
 
 ```asm
+Variable position shift left sequence from a reg.
+move[q].s  #1,dM       ->    move[q].s  #0,dM           ; Saves 2*N cycles. Where N = dN.
+lsl.s      dN,dM             bset       dN,dM
+```
+
+```asm
+move[q].s  #1,dM       ->    move[q].s  #pow,dM         ; Saves 6 + 2*N cycles. Where N = imm.
+lsl.s      #imm,dM
+Where pow = 2^imm. If pow < 128 use move[q].s else move.l.
+```
+
+```asm
 1 <= x <= 47
 moveq    #8+x,dM    ->    clr.b    dN             ; Saves 18+2*x cycles. Wrong flags, dM different
 lsl.b    dM,dN
@@ -1775,6 +1787,19 @@ lsr.l    dM,dN            moveq    #0,dN
 0 <= x <= 31
 moveq    #32+x,dM   ->    moveq    #0,dN     ; Saves 72+2*x cycles. Wrong flags, dM different
 lsr.l    dM,dN
+```
+
+```asm
+Variable position shift right sequence from an immediate power of 2.
+move.l   #pow2,dM   ->    subi.w   #exp,dN         ; Saves 2*N cycles. Where N = dN. Leaves dN different.
+lsr.l    dN,dM            neg.w    dN  <-- use word since bset applies mod 32 over it
+                          moveq    #0,dM
+                          bset     dN,dM
+Where pow2 >= 128, otherwise if instruction is moveq then we can't out perform it by this optimization.
+We assume the compiler makes dN <= log2(pow2).
+Where exp = log2(pow2).
+Only saves cycles when dN > 2. But if exp <= 8 then it saves cycles when dN > 1.
+Ensure dN is not used anymore or cleared/overwritten before use. 
 ```
 
 ```asm
@@ -2483,6 +2508,22 @@ move.s  <ea>,dN    ->    btst    #val2-val1,<ea>      ; Saves (6 + 2*val1) + (6 
 lsl.s   #val1,dN         sne     dN
 asr.s   #val2,dN
 Where val2 in [7,15,31], and val1 <= val2.
+```
+
+```asm
+Variable position shift left sequence from a reg to 'OR' with single bit.
+move[q].s  #1,dM       ->    bset   dN,dP             ; Saves 8 + 2*N cycles. Where N = dN.
+lsl.s      dN,dM
+or.s       dM,dP
+Ensure dM is not used anymore or cleared/overwritten before use.
+```
+
+```asm
+Variable position shift left sequence from an immediate to 'OR' with single bit.
+move[q].s  #1,dM       ->    bset   #imm,dP           ; Saves 8 + 2*N cycles. Where N = imm.
+lsl.s      #imm,dM
+or.s       dM,dP
+Ensure dM is not used anymore or cleared/overwritten before use.
 ```
 
 ```asm
