@@ -4,13 +4,14 @@ Features:
 - Pattern matching peephole optimizer.
 - Multiplication and Division optimization when higher word IS NOT important and where it IS important.
 - Static data flow analysis for register liveness: free-after-use and non-used registers.
-- Branch instruction size reduction when target label is inside the [-127,128] bytes window address range.
+- Branch instruction size reduction when target label is inside the [-127,128] bytes address range.
 - Optimize null check on dereferenced memory.
 - Remove redundant tst operation after register allocation setting CC flags.
 - Instructions re ordering when possible to match a given pattern.
+- Best cost based choice in `movem` optmizations when registers are not in order.
 - Exploit address register sign extension.
 - Exploit address loading by a constant offset from another address register already loaded.
-- Local backward search for registers holding 0 to be used for rapidly clear of memory.
+- Local backward search for registers holding 0 to be used for rapidly clear of memory or reset a register.
 - Multiple lines span optimizations: up to 8 lines for pattern matching optimizations.
 - Many more optimizations.
 - See the full list of patterns in [patterns.md](patterns.md "patterns.md").

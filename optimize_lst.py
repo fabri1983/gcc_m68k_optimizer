@@ -5460,80 +5460,9 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                         ]
                                         return (optimized_lines, 7)
 
-        # Move consecutive words or longs with fixed stride.
-        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS/xT    ; Saves 20 cycles
-        # move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
-        # move.[wl]  disp3(aN),xP
-        # move.[wl]  disp4(aN),xQ
-        # move.[wl]  disp5(aN),xR
-        # move.[wl]  disp6(aN),xS
-        # move.[wl]  disp7(aN),xT    <- this could be whatever line
-        # aN is address register or sp.
-        # Where disp1 to disp7 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-        # Where xN,xM,xP,xQ,xR,xS,xT are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-        matchA = move_disp_aN_into_xN_pattern.match(line_A)
-        if matchA:
-            matchB = move_disp_aN_into_xN_pattern.match(line_B)
-            matchC = move_disp_aN_into_xN_pattern.match(line_C)
-            matchD = move_disp_aN_into_xN_pattern.match(line_D)
-            matchE = move_disp_aN_into_xN_pattern.match(line_E)
-            matchF = move_disp_aN_into_xN_pattern.match(line_F)
-            if matchB and matchC and matchD and matchE and matchF:
-                sA = matchA.group(2)
-                sB = matchB.group(2)
-                sC = matchC.group(2)
-                sD = matchD.group(2)
-                sE = matchE.group(2)
-                sF = matchF.group(2)
-
-                # All same size?
-                if sA == sB == sC == sD == sE == sF:
-                    # stride 2 for words, stride 4 for longs
-                    stride = 2 if sA == 'w' else 4
-
-                    # Extract displacements and address registers (they can be None)
-                    dispA, aregA = get_displacement_and_addr_reg(matchA)
-                    dispB, aregB = get_displacement_and_addr_reg(matchB)
-                    dispC, aregC = get_displacement_and_addr_reg(matchC)
-                    dispD, aregD = get_displacement_and_addr_reg(matchD)
-                    dispE, aregE = get_displacement_and_addr_reg(matchE)
-                    dispF, aregF = get_displacement_and_addr_reg(matchF)
-
-                    # Same address registers and consecutive displacements?
-                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC and aregE and aregE == aregD and aregF and aregF == aregE
-                    # As any disp can be 0 then use "is not None"
-                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispD is not None and dispE is not None and dispF is not None and dispB == dispA + stride and dispC == dispB + stride and dispD == dispC + stride and dispE == dispD + stride and dispF == dispE + stride
-                    if are_same_aregs and are_consecutive_disps:
-
-                        # At this point we have at least three consecutive moves
-
-                        disps = [dispA, dispB, dispC, dispD, dispE, dispF]
-                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7), matchD.group(7), matchE.group(7), matchF.group(7)]
-
-                        # Double check just in case
-                        if aregA not in xregs:
-
-                            # Check for a fifth consecutive move
-                            matchG = move_disp_aN_into_xN_pattern.match(line_G)
-                            matchG_ok = False
-                            if matchG and matchG.group(2) == sA:
-                                dispG, aregG = get_displacement_and_addr_reg(matchG)
-                                if aregG and aregG == aregA and dispG is not None and dispG == dispF + stride:
-                                    xregs.append(matchG.group(7))
-                                    disps.append(dispG)
-                                    matchG_ok = True
-
-                            # Check if registers are sorted in their categories
-                            if are_regs_sorted(xregs):
-                                # Format the register list for movem
-                                xreg_list = '/'.join(f'{r}' for r in xregs)
-                                first_disp = '' if dispA == 0 else dispA
-                                optimized_lines = [
-                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
-                                ]
-                                if not matchG_ok:
-                                    optimized_lines.append(line_G)
-                                return (optimized_lines, 7)
+        # Let's choose the best cost based optimization
+        saved_cycles = 0
+        saved_optimized_lines: list[str]
 
         # Move consecutive words or longs with fixed stride but unordered target regs.
         # move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>          ; Saves [10,16,26,32,38] cycles.
@@ -5600,13 +5529,113 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                 if (are_consecutive_decr_disps):
                                     first_disp = '' if dispG == 0 else dispG
 
+                                local_saved_cycles = 38+6  # +6 to account for the mandatory exg
+
                                 optimized_lines = [
                                     f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
                                 ]
                                 # Append the exg instructions
                                 for a, b in exg_seq:
                                     optimized_lines.append(f'{matchA.group(1)}exg{matchA.group(3)}{a},{b}')
-                                return (optimized_lines, 7)
+                                    local_saved_cycles -= 6
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 7)
+
+        # Move consecutive words or longs with fixed stride.
+        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS/xT    ; Saves [32,40] cycles
+        # move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
+        # move.[wl]  disp3(aN),xP
+        # move.[wl]  disp4(aN),xQ
+        # move.[wl]  disp5(aN),xR
+        # move.[wl]  disp6(aN),xS
+        # move.[wl]  disp7(aN),xT    <- this could be whatever line
+        # aN is address register or sp.
+        # Where disp1 to disp7 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+        # Where xN,xM,xP,xQ,xR,xS,xT are already sorted by data reg type and then address reg type, with consecutive reg index per type.
+        matchA = move_disp_aN_into_xN_pattern.match(line_A)
+        if matchA:
+            matchB = move_disp_aN_into_xN_pattern.match(line_B)
+            matchC = move_disp_aN_into_xN_pattern.match(line_C)
+            matchD = move_disp_aN_into_xN_pattern.match(line_D)
+            matchE = move_disp_aN_into_xN_pattern.match(line_E)
+            matchF = move_disp_aN_into_xN_pattern.match(line_F)
+            if matchB and matchC and matchD and matchE and matchF:
+                sA = matchA.group(2)
+                sB = matchB.group(2)
+                sC = matchC.group(2)
+                sD = matchD.group(2)
+                sE = matchE.group(2)
+                sF = matchF.group(2)
+
+                # All same size?
+                if sA == sB == sC == sD == sE == sF:
+                    # stride 2 for words, stride 4 for longs
+                    stride = 2 if sA == 'w' else 4
+
+                    # Extract displacements and address registers (they can be None)
+                    dispA, aregA = get_displacement_and_addr_reg(matchA)
+                    dispB, aregB = get_displacement_and_addr_reg(matchB)
+                    dispC, aregC = get_displacement_and_addr_reg(matchC)
+                    dispD, aregD = get_displacement_and_addr_reg(matchD)
+                    dispE, aregE = get_displacement_and_addr_reg(matchE)
+                    dispF, aregF = get_displacement_and_addr_reg(matchF)
+
+                    # Same address registers and consecutive displacements?
+                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC and aregE and aregE == aregD and aregF and aregF == aregE
+                    # As any disp can be 0 then use "is not None"
+                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispD is not None and dispE is not None and dispF is not None and dispB == dispA + stride and dispC == dispB + stride and dispD == dispC + stride and dispE == dispD + stride and dispF == dispE + stride
+                    if are_same_aregs and are_consecutive_disps:
+
+                        # At this point we have at least three consecutive moves
+
+                        disps = [dispA, dispB, dispC, dispD, dispE, dispF]
+                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7), matchD.group(7), matchE.group(7), matchF.group(7)]
+
+                        # Double check just in case
+                        if aregA not in xregs:
+
+                            # Check for a fifth consecutive move
+                            matchG = move_disp_aN_into_xN_pattern.match(line_G)
+                            matchG_ok = False
+                            if matchG and matchG.group(2) == sA:
+                                dispG, aregG = get_displacement_and_addr_reg(matchG)
+                                if aregG and aregG == aregA and dispG is not None and dispG == dispF + stride:
+                                    xregs.append(matchG.group(7))
+                                    disps.append(dispG)
+                                    matchG_ok = True
+
+                            # Check if registers are sorted in their categories
+                            if are_regs_sorted(xregs):
+                                # Format the register list for movem
+                                xreg_list = '/'.join(f'{r}' for r in xregs)
+                                first_disp = '' if dispA == 0 else dispA
+
+                                local_saved_cycles = 40
+
+                                optimized_lines = [
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
+                                ]
+                                if not matchG_ok:
+                                    optimized_lines.append(line_G)
+                                    local_saved_cycles = 32
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 7)
+
+        # Keep the best choice
+        if saved_cycles > 0:
+            return (saved_optimized_lines, 7)
 
     return (None, 0)
 
@@ -6306,76 +6335,9 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                     ]
                                     return (optimized_lines, 6)
 
-        # Move consecutive words or longs with fixed stride.
-        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS      ; Saves 16 cycles
-        # move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
-        # move.[wl]  disp3(aN),xP
-        # move.[wl]  disp4(aN),xQ
-        # move.[wl]  disp5(aN),xR
-        # move.[wl]  disp6(aN),xS    <- this could be whatever line
-        # aN is address register or sp.
-        # Where disp1 to disp6 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-        # Where xN,xM,xP,xQ,xR,xS are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-        matchA = move_disp_aN_into_xN_pattern.match(line_A)
-        if matchA:
-            matchB = move_disp_aN_into_xN_pattern.match(line_B)
-            matchC = move_disp_aN_into_xN_pattern.match(line_C)
-            matchD = move_disp_aN_into_xN_pattern.match(line_D)
-            matchE = move_disp_aN_into_xN_pattern.match(line_E)
-            if matchB and matchC and matchD and matchE:
-                sA = matchA.group(2)
-                sB = matchB.group(2)
-                sC = matchC.group(2)
-                sD = matchD.group(2)
-                sE = matchE.group(2)
-
-                # All same size?
-                if sA == sB == sC == sD == sE:
-                    # stride 2 for words, stride 4 for longs
-                    stride = 2 if sA == 'w' else 4
-
-                    # Extract displacements and address registers (they can be None)
-                    dispA, aregA = get_displacement_and_addr_reg(matchA)
-                    dispB, aregB = get_displacement_and_addr_reg(matchB)
-                    dispC, aregC = get_displacement_and_addr_reg(matchC)
-                    dispD, aregD = get_displacement_and_addr_reg(matchD)
-                    dispE, aregE = get_displacement_and_addr_reg(matchE)
-
-                    # Same address registers and consecutive displacements?
-                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC and aregE and aregE == aregD
-                    # As any disp can be 0 then use "is not None"
-                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispD is not None and dispE is not None and dispB == dispA + stride and dispC == dispB + stride and dispD == dispC + stride and dispE == dispD + stride
-                    if are_same_aregs and are_consecutive_disps:
-
-                        # At this point we have at least three consecutive moves
-
-                        disps = [dispA, dispB, dispC, dispD, dispE]
-                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7), matchD.group(7), matchE.group(7)]
-
-                        # Double check just in case
-                        if aregA not in xregs:
-
-                            # Check for a fifth consecutive move
-                            matchF = move_disp_aN_into_xN_pattern.match(line_F)
-                            matchF_ok = False
-                            if matchF and matchF.group(2) == sA:
-                                dispF, aregF = get_displacement_and_addr_reg(matchF)
-                                if aregF and aregF == aregA and dispF is not None and dispF == dispE + stride:
-                                    xregs.append(matchF.group(7))
-                                    disps.append(dispF)
-                                    matchF_ok = True
-
-                            # Check if registers are sorted in their categories
-                            if are_regs_sorted(xregs):
-                                # Format the register list for movem
-                                xreg_list = '/'.join(f'{r}' for r in xregs)
-                                first_disp = '' if dispA == 0 else dispA
-                                optimized_lines = [
-                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
-                                ]
-                                if not matchF_ok:
-                                    optimized_lines.append(line_F)
-                                return (optimized_lines, 6)
+        # Let's choose the best cost based optimization
+        saved_cycles = 0
+        saved_optimized_lines: list[str]
 
         # Move consecutive words or longs with fixed stride but unordered target regs.
         # move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>      ; Saves [8,14,20,28] cycles.
@@ -6438,13 +6400,109 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                 if (are_consecutive_decr_disps):
                                     first_disp = '' if dispF == 0 else dispF
 
+                                local_saved_cycles = 28+6  # +6 to account for the mandatory exg
+
                                 optimized_lines = [
                                     f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
                                 ]
                                 # Append the exg instructions
                                 for a, b in exg_seq:
                                     optimized_lines.append(f'{matchA.group(1)}exg{matchA.group(3)}{a},{b}')
-                                return (optimized_lines, 6)
+                                    local_saved_cycles -= 6
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 6)
+
+        # Move consecutive words or longs with fixed stride.
+        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS      ; Saves [24,32] cycles
+        # move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
+        # move.[wl]  disp3(aN),xP
+        # move.[wl]  disp4(aN),xQ
+        # move.[wl]  disp5(aN),xR
+        # move.[wl]  disp6(aN),xS    <- this could be whatever line
+        # aN is address register or sp.
+        # Where disp1 to disp6 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+        # Where xN,xM,xP,xQ,xR,xS are already sorted by data reg type and then address reg type, with consecutive reg index per type.
+        matchA = move_disp_aN_into_xN_pattern.match(line_A)
+        if matchA:
+            matchB = move_disp_aN_into_xN_pattern.match(line_B)
+            matchC = move_disp_aN_into_xN_pattern.match(line_C)
+            matchD = move_disp_aN_into_xN_pattern.match(line_D)
+            matchE = move_disp_aN_into_xN_pattern.match(line_E)
+            if matchB and matchC and matchD and matchE:
+                sA = matchA.group(2)
+                sB = matchB.group(2)
+                sC = matchC.group(2)
+                sD = matchD.group(2)
+                sE = matchE.group(2)
+
+                # All same size?
+                if sA == sB == sC == sD == sE:
+                    # stride 2 for words, stride 4 for longs
+                    stride = 2 if sA == 'w' else 4
+
+                    # Extract displacements and address registers (they can be None)
+                    dispA, aregA = get_displacement_and_addr_reg(matchA)
+                    dispB, aregB = get_displacement_and_addr_reg(matchB)
+                    dispC, aregC = get_displacement_and_addr_reg(matchC)
+                    dispD, aregD = get_displacement_and_addr_reg(matchD)
+                    dispE, aregE = get_displacement_and_addr_reg(matchE)
+
+                    # Same address registers and consecutive displacements?
+                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC and aregE and aregE == aregD
+                    # As any disp can be 0 then use "is not None"
+                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispD is not None and dispE is not None and dispB == dispA + stride and dispC == dispB + stride and dispD == dispC + stride and dispE == dispD + stride
+                    if are_same_aregs and are_consecutive_disps:
+
+                        # At this point we have at least three consecutive moves
+
+                        disps = [dispA, dispB, dispC, dispD, dispE]
+                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7), matchD.group(7), matchE.group(7)]
+
+                        # Double check just in case
+                        if aregA not in xregs:
+
+                            # Check for a fifth consecutive move
+                            matchF = move_disp_aN_into_xN_pattern.match(line_F)
+                            matchF_ok = False
+                            if matchF and matchF.group(2) == sA:
+                                dispF, aregF = get_displacement_and_addr_reg(matchF)
+                                if aregF and aregF == aregA and dispF is not None and dispF == dispE + stride:
+                                    xregs.append(matchF.group(7))
+                                    disps.append(dispF)
+                                    matchF_ok = True
+
+                            # Check if registers are sorted in their categories
+                            if are_regs_sorted(xregs):
+                                # Format the register list for movem
+                                xreg_list = '/'.join(f'{r}' for r in xregs)
+                                first_disp = '' if dispA == 0 else dispA
+
+                                local_saved_cycles = 32
+
+                                optimized_lines = [
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
+                                ]
+                                if not matchF_ok:
+                                    optimized_lines.append(line_F)
+                                    local_saved_cycles = 24
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 6)
+
+        # Keep the best choice
+        if saved_cycles > 0:
+            return (saved_optimized_lines, 6)
 
     if USE_COOL_OPTIMIZATIONS:
 
@@ -7470,72 +7528,9 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 ]
                                 return (optimized_lines, 5)
 
-        # Move consecutive words or longs with fixed stride.
-        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR     ; Saves 12 cycles
-        # move.[wl]  disp2(aN),xM         (5th line here if it didn't satisfy the criteria)
-        # move.[wl]  disp3(aN),xP
-        # move.[wl]  disp4(aN),xQ
-        # move.[wl]  disp5(aN),xR    <- this could be whatever line
-        # aN is address register or sp.
-        # Where disp1 to disp5 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-        # Where xN,xM,xP,xQ,xR are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-        matchA = move_disp_aN_into_xN_pattern.match(line_A)
-        if matchA:
-            matchB = move_disp_aN_into_xN_pattern.match(line_B)
-            matchC = move_disp_aN_into_xN_pattern.match(line_C)
-            matchD = move_disp_aN_into_xN_pattern.match(line_D)
-            if matchB and matchC and matchD:
-                sA = matchA.group(2)
-                sB = matchB.group(2)
-                sC = matchC.group(2)
-                sD = matchD.group(2)
-
-                # All same size?
-                if sA == sB == sC == sD:
-                    # stride 2 for words, stride 4 for longs
-                    stride = 2 if sA == 'w' else 4
-
-                    # Extract displacements and address registers (they can be None)
-                    dispA, aregA = get_displacement_and_addr_reg(matchA)
-                    dispB, aregB = get_displacement_and_addr_reg(matchB)
-                    dispC, aregC = get_displacement_and_addr_reg(matchC)
-                    dispD, aregD = get_displacement_and_addr_reg(matchD)
-
-                    # Same address registers and consecutive displacements?
-                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC
-                    # As any disp can be 0 then use "is not None"
-                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispD is not None and dispB == dispA + stride and dispC == dispB + stride and dispD == dispC + stride
-                    if are_same_aregs and are_consecutive_disps:
-
-                        # At this point we have at least three consecutive moves
-
-                        disps = [dispA, dispB, dispC, dispD]
-                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7), matchD.group(7)]
-
-                        # Double check just in case
-                        if aregA not in xregs:
-
-                            # Check for a fifth consecutive move
-                            matchE = move_disp_aN_into_xN_pattern.match(line_E)
-                            matchE_ok = False
-                            if matchE and matchE.group(2) == sA:
-                                dispE, aregE = get_displacement_and_addr_reg(matchE)
-                                if aregE == aregA and dispE is not None and dispE == dispD + stride:
-                                    xregs.append(matchE.group(7))
-                                    disps.append(dispE)
-                                    matchE_ok = True
-
-                            # Check if registers are sorted in their categories
-                            if are_regs_sorted(xregs):
-                                # Format the register list for movem
-                                xreg_list = '/'.join(f'{r}' for r in xregs)
-                                first_disp = '' if dispA == 0 else dispA
-                                optimized_lines = [
-                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
-                                ]
-                                if not matchE_ok:
-                                    optimized_lines.append(line_E)
-                                return (optimized_lines, 5)
+        # Let's choose the best cost based optimization
+        saved_cycles = 0
+        saved_optimized_lines: list[str]
 
         # Move consecutive words or longs with fixed stride but unordered target regs.
         # move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>     ; Saves [6,12,18] cycles.
@@ -7594,13 +7589,105 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 if (are_consecutive_decr_disps):
                                     first_disp = '' if dispE == 0 else dispE
 
+                                local_saved_cycles = 18+6  # +6 to account for the mandatory exg
+
                                 optimized_lines = [
                                     f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
                                 ]
                                 # Append the exg instructions
                                 for a, b in exg_seq:
                                     optimized_lines.append(f'{matchA.group(1)}exg{matchA.group(3)}{a},{b}')
-                                return (optimized_lines, 5)
+                                    local_saved_cycles -= 6
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 5)
+
+        # Move consecutive words or longs with fixed stride.
+        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR     ; Saves [16,24] cycles
+        # move.[wl]  disp2(aN),xM         (5th line here if it didn't satisfy the criteria)
+        # move.[wl]  disp3(aN),xP
+        # move.[wl]  disp4(aN),xQ
+        # move.[wl]  disp5(aN),xR    <- this could be whatever line
+        # aN is address register or sp.
+        # Where disp1 to disp5 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+        # Where xN,xM,xP,xQ,xR are already sorted by data reg type and then address reg type, with consecutive reg index per type.
+        matchA = move_disp_aN_into_xN_pattern.match(line_A)
+        if matchA:
+            matchB = move_disp_aN_into_xN_pattern.match(line_B)
+            matchC = move_disp_aN_into_xN_pattern.match(line_C)
+            matchD = move_disp_aN_into_xN_pattern.match(line_D)
+            if matchB and matchC and matchD:
+                sA = matchA.group(2)
+                sB = matchB.group(2)
+                sC = matchC.group(2)
+                sD = matchD.group(2)
+
+                # All same size?
+                if sA == sB == sC == sD:
+                    # stride 2 for words, stride 4 for longs
+                    stride = 2 if sA == 'w' else 4
+
+                    # Extract displacements and address registers (they can be None)
+                    dispA, aregA = get_displacement_and_addr_reg(matchA)
+                    dispB, aregB = get_displacement_and_addr_reg(matchB)
+                    dispC, aregC = get_displacement_and_addr_reg(matchC)
+                    dispD, aregD = get_displacement_and_addr_reg(matchD)
+
+                    # Same address registers and consecutive displacements?
+                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC
+                    # As any disp can be 0 then use "is not None"
+                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispD is not None and dispB == dispA + stride and dispC == dispB + stride and dispD == dispC + stride
+                    if are_same_aregs and are_consecutive_disps:
+
+                        # At this point we have at least three consecutive moves
+
+                        disps = [dispA, dispB, dispC, dispD]
+                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7), matchD.group(7)]
+
+                        # Double check just in case
+                        if aregA not in xregs:
+
+                            # Check for a fifth consecutive move
+                            matchE = move_disp_aN_into_xN_pattern.match(line_E)
+                            matchE_ok = False
+                            if matchE and matchE.group(2) == sA:
+                                dispE, aregE = get_displacement_and_addr_reg(matchE)
+                                if aregE == aregA and dispE is not None and dispE == dispD + stride:
+                                    xregs.append(matchE.group(7))
+                                    disps.append(dispE)
+                                    matchE_ok = True
+
+                            # Check if registers are sorted in their categories
+                            if are_regs_sorted(xregs):
+                                # Format the register list for movem
+                                xreg_list = '/'.join(f'{r}' for r in xregs)
+                                first_disp = '' if dispA == 0 else dispA
+
+                                local_saved_cycles = 24
+
+                                optimized_lines = [
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
+                                ]
+                                if not matchE_ok:
+                                    optimized_lines.append(line_E)
+                                    local_saved_cycles = 16
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 5)
+
+        # Keep the best choice
+        if saved_cycles > 0:
+            return (saved_optimized_lines, 5)
 
     if USE_COOL_OPTIMIZATIONS:
 
@@ -8533,68 +8620,9 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             ]
                             return (optimized_lines, 4)
 
-        # Move consecutive words or longs with fixed stride.
-        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ       ; Saves 8 cycles
-        # move.[wl]  disp2(aN),xM         (4th line here if it didn't satisfy the criteria)
-        # move.[wl]  disp3(aN),xP
-        # move.[wl]  disp4(aN),xQ    <- this could be whatever line
-        # aN is address register or sp.
-        # Where disp1 to disp4 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-        # Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-        matchA = move_disp_aN_into_xN_pattern.match(line_A)
-        if matchA:
-            matchB = move_disp_aN_into_xN_pattern.match(line_B)
-            matchC = move_disp_aN_into_xN_pattern.match(line_C)
-            if matchB and matchC:
-                sA = matchA.group(2)
-                sB = matchB.group(2)
-                sC = matchC.group(2)
-
-                # All same size?
-                if sA == sB == sC:
-                    # stride 2 for words, stride 4 for longs
-                    stride = 2 if sA == 'w' else 4
-
-                    # Extract displacements and address registers (they can be None)
-                    dispA, aregA = get_displacement_and_addr_reg(matchA)
-                    dispB, aregB = get_displacement_and_addr_reg(matchB)
-                    dispC, aregC = get_displacement_and_addr_reg(matchC)
-
-                    # Same address registers and consecutive displacements?
-                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB
-                    # As any disp can be 0 then use "is not None"
-                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispB == dispA + stride and dispC == dispB + stride
-                    if are_same_aregs and are_consecutive_disps:
-
-                        # At this point we have at least three consecutive moves
-
-                        disps = [dispA, dispB, dispC]
-                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7)]
-
-                        # Double check just in case
-                        if aregA not in xregs:
-
-                            # Check for a fourth consecutive move
-                            matchD = move_disp_aN_into_xN_pattern.match(line_D)
-                            matchD_ok = False
-                            if matchD and matchD.group(2) == sA:
-                                dispD, aregD = get_displacement_and_addr_reg(matchD)
-                                if aregD == aregA and dispD is not None and dispD == dispC + stride:
-                                    xregs.append(matchD.group(7))
-                                    disps.append(dispD)
-                                    matchD_ok = True
-
-                            # Check if registers are sorted in their categories
-                            if are_regs_sorted(xregs):
-                                # Format the register list for movem
-                                xreg_list = '/'.join(f'{r}' for r in xregs)
-                                first_disp = '' if dispA == 0 else dispA
-                                optimized_lines = [
-                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
-                                ]
-                                if not matchD_ok:
-                                    optimized_lines.append(line_D)
-                                return (optimized_lines, 4)
+        # Let's choose the best cost based optimization
+        saved_cycles = 0
+        saved_optimized_lines: list[str]
 
         # Move consecutive words or longs with fixed stride but unordered target regs.
         # move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>         ; Saves [4,10] cycles.
@@ -8649,13 +8677,101 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                 if (are_consecutive_decr_disps):
                                     first_disp = '' if dispD == 0 else dispD
 
+                                local_saved_cycles = 10+6  # +6 to account for the mandatory exg
+
                                 optimized_lines = [
                                     f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
                                 ]
                                 # Append the exg instructions
                                 for a, b in exg_seq:
                                     optimized_lines.append(f'{matchA.group(1)}exg{matchA.group(3)}{a},{b}')
-                                return (optimized_lines, 4)
+                                    local_saved_cycles -= 6
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 4)
+
+        # Move consecutive words or longs with fixed stride.
+        # move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ            ; Saves [8,16] cycles
+        # move.[wl]  disp2(aN),xM         (4th line here if it didn't satisfy the criteria)
+        # move.[wl]  disp3(aN),xP
+        # move.[wl]  disp4(aN),xQ    <- this could be whatever line
+        # aN is address register or sp.
+        # Where disp1 to disp4 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+        # Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with consecutive reg index per type.
+        matchA = move_disp_aN_into_xN_pattern.match(line_A)
+        if matchA:
+            matchB = move_disp_aN_into_xN_pattern.match(line_B)
+            matchC = move_disp_aN_into_xN_pattern.match(line_C)
+            if matchB and matchC:
+                sA = matchA.group(2)
+                sB = matchB.group(2)
+                sC = matchC.group(2)
+
+                # All same size?
+                if sA == sB == sC:
+                    # stride 2 for words, stride 4 for longs
+                    stride = 2 if sA == 'w' else 4
+
+                    # Extract displacements and address registers (they can be None)
+                    dispA, aregA = get_displacement_and_addr_reg(matchA)
+                    dispB, aregB = get_displacement_and_addr_reg(matchB)
+                    dispC, aregC = get_displacement_and_addr_reg(matchC)
+
+                    # Same address registers and consecutive displacements?
+                    are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB
+                    # As any disp can be 0 then use "is not None"
+                    are_consecutive_disps = dispA is not None and dispB is not None and dispC is not None and dispB == dispA + stride and dispC == dispB + stride
+                    if are_same_aregs and are_consecutive_disps:
+
+                        # At this point we have at least three consecutive moves
+
+                        disps = [dispA, dispB, dispC]
+                        xregs = [matchA.group(7), matchB.group(7), matchC.group(7)]
+
+                        # Double check just in case
+                        if aregA not in xregs:
+
+                            # Check for a fourth consecutive move
+                            matchD = move_disp_aN_into_xN_pattern.match(line_D)
+                            matchD_ok = False
+                            if matchD and matchD.group(2) == sA:
+                                dispD, aregD = get_displacement_and_addr_reg(matchD)
+                                if aregD == aregA and dispD is not None and dispD == dispC + stride:
+                                    xregs.append(matchD.group(7))
+                                    disps.append(dispD)
+                                    matchD_ok = True
+
+                            # Check if registers are sorted in their categories
+                            if are_regs_sorted(xregs):
+                                # Format the register list for movem
+                                xreg_list = '/'.join(f'{r}' for r in xregs)
+                                first_disp = '' if dispA == 0 else dispA
+
+                                local_saved_cycles = 16
+
+                                optimized_lines = [
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xreg_list}'
+                                ]
+                                if not matchD_ok:
+                                    optimized_lines.append(line_D)
+                                    local_saved_cycles = 8
+
+                                # Save for cost based calculation
+                                if local_saved_cycles > saved_cycles:
+                                    saved_cycles = local_saved_cycles
+                                    saved_optimized_lines = optimized_lines
+
+                                # We now want to continue the analisys for a better cost based choice
+                                #return (optimized_lines, 4)
+
+        # Keep the best choice
+        if saved_cycles > 0:
+            return (saved_optimized_lines, 4)
 
         # Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
         # The gap left by the wrong stride will be filled by a free register.
@@ -8666,11 +8782,6 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
         # aN is address register or sp.
         # Where disp1 to disp4 are increasing displacements with 1, 2, or 3 wrong strides.
         # Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with increasing reg index per type.
-        # Test case:
-        #    move.w 12(%a2),%d7
-        #    move.w 14(%a2),%a3
-        #    move.w 18(%a2),%a5  <- here we have to find a free reg between a3 and a5
-        #    move.w 22(%a2),%d4  <- d4 is not in order with previous regs
         matchA = move_disp_aN_into_xN_pattern.match(line_A)
         if matchA:
             matchB = move_disp_aN_into_xN_pattern.match(line_B)

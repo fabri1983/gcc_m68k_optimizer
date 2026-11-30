@@ -2379,17 +2379,6 @@ move.[wl]  (aN)+,xN4
 ```
 
 ```asm
-Move consecutive words or longs with fixed stride.
-move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ       ; Saves 8 cycles
-move.[wl]  disp2(aN),xM         (4th line here if it didn't satisfy the criteria)
-move.[wl]  disp3(aN),xP
-move.[wl]  disp4(aN),xQ    <- this could be whatever line
-aN is address register or sp.
-Where disp1 to disp4 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-```
-
-```asm
 Move consecutive words or longs with fixed stride but unordered target regs.
 move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>         ; Saves [4,10] cycles.
 move.[wl]  disp2(aN),xM         exg         xA,xB
@@ -2398,6 +2387,17 @@ move.[wl]  disp4(aN),xQ
 aN is address register or sp.
 Where disp1 to disp4 are increasing displacements.
 Where xN,xM,xP,xQ are unsorted data/address regs.
+```
+
+```asm
+Move consecutive words or longs with fixed stride.
+move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ            ; Saves [8,16] cycles
+move.[wl]  disp2(aN),xM         (4th line here if it didn't satisfy the criteria)
+move.[wl]  disp3(aN),xP
+move.[wl]  disp4(aN),xQ    <- this could be whatever line
+aN is address register or sp.
+Where disp1 to disp4 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with consecutive reg index per type.
 ```
 
 ```asm
@@ -2410,11 +2410,6 @@ move.[wl]  disp4(aN),xQ
 aN is address register or sp.
 Where disp1 to disp4 are increasing displacements with 1, 2, or 3 wrong strides.
 Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with increasing reg index per type.
-Test case:
-   move.w 12(%a2),%d7
-   move.w 14(%a2),%a3
-   move.w 18(%a2),%a5  <- here we have to find a free reg between a3 and a5
-   move.w 22(%a2),%d4  <- d4 is not in order with previous regs
 ```
 
 ```asm
@@ -2864,18 +2859,6 @@ move.[wl]  (aN)+,xN5
 ```
 
 ```asm
-Move consecutive words or longs with fixed stride.
-move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR     ; Saves 12 cycles
-move.[wl]  disp2(aN),xM         (5th line here if it didn't satisfy the criteria)
-move.[wl]  disp3(aN),xP
-move.[wl]  disp4(aN),xQ
-move.[wl]  disp5(aN),xR    <- this could be whatever line
-aN is address register or sp.
-Where disp1 to disp5 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-Where xN,xM,xP,xQ,xR are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-```
-
-```asm
 Move consecutive words or longs with fixed stride but unordered target regs.
 move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>     ; Saves [6,12,18] cycles.
 move.[wl]  disp2(aN),xM         exg         xA,xB
@@ -2885,6 +2868,18 @@ move.[wl]  disp5(aN),xR
 aN is address register or sp.
 Where disp1 to disp5 are increasing displacements.
 Where xN,xM,xP,xQ,xR are unsorted data/address regs.
+```
+
+```asm
+Move consecutive words or longs with fixed stride.
+move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR     ; Saves [16,24] cycles
+move.[wl]  disp2(aN),xM         (5th line here if it didn't satisfy the criteria)
+move.[wl]  disp3(aN),xP
+move.[wl]  disp4(aN),xQ
+move.[wl]  disp5(aN),xR    <- this could be whatever line
+aN is address register or sp.
+Where disp1 to disp5 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+Where xN,xM,xP,xQ,xR are already sorted by data reg type and then address reg type, with consecutive reg index per type.
 ```
 
 ```asm
@@ -3076,7 +3071,7 @@ move.[wl]  (aN)+,xN6
 
 ```asm
 Move consecutive words or longs with fixed stride.
-move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS      ; Saves 16 cycles
+move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS      ; Saves [24,32] cycles
 move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
 move.[wl]  disp3(aN),xP
 move.[wl]  disp4(aN),xQ
@@ -3244,20 +3239,6 @@ move.[wl]  (aN)+,xN7
 ```
 
 ```asm
-Move consecutive words or longs with fixed stride.
-move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS/xT    ; Saves 20 cycles
-move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
-move.[wl]  disp3(aN),xP
-move.[wl]  disp4(aN),xQ
-move.[wl]  disp5(aN),xR
-move.[wl]  disp6(aN),xS
-move.[wl]  disp7(aN),xT    <- this could be whatever line
-aN is address register or sp.
-Where disp1 to disp7 are consecutive displacements with the correct stride: +2 for word, +4 for long.
-Where xN,xM,xP,xQ,xR,xS,xT are already sorted by data reg type and then address reg type, with consecutive reg index per type.
-```
-
-```asm
 Move consecutive words or longs with fixed stride but unordered target regs.
 move.[wl]  disp1(aN),xN    ->   movem.[wl]  disp1(sp),<sorted_regs>          ; Saves [10,16,26,32,38] cycles.
 move.[wl]  disp2(aN),xM         exg         xA,xB
@@ -3269,6 +3250,20 @@ move.[wl]  disp7(aN),xT
 aN is address register or sp.
 Where disp1 to disp7 are increasing displacements.
 Where xN,xM,xP,xQ,xR,xS,xT are unsorted data/address regs.
+```
+
+```asm
+Move consecutive words or longs with fixed stride.
+move.[wl]  disp1(aN),xN    ->   movem.[wl] disp1(aN),xN/xM/xP/xQ/xR/xS/xT    ; Saves [32,40] cycles
+move.[wl]  disp2(aN),xM         (6th line here if it didn't satisfy the criteria)
+move.[wl]  disp3(aN),xP
+move.[wl]  disp4(aN),xQ
+move.[wl]  disp5(aN),xR
+move.[wl]  disp6(aN),xS
+move.[wl]  disp7(aN),xT    <- this could be whatever line
+aN is address register or sp.
+Where disp1 to disp7 are consecutive displacements with the correct stride: +2 for word, +4 for long.
+Where xN,xM,xP,xQ,xR,xS,xT are already sorted by data reg type and then address reg type, with consecutive reg index per type.
 ```
 
 
