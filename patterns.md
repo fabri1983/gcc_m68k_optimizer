@@ -2402,14 +2402,33 @@ Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type,
 
 ```asm
 Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
-The gap left by the wrong stride will be filled by a free register.
+The missing word/long left by the wrong stride will be filled with a free register.
 move.[wl]  disp1(aN),xN    ->   (1st line here if it has wrong stride)      ; Saves [4,8,12] cycles
 move.[wl]  disp2(aN),xM         movem.[wl] disp(aN),regs_list
 move.[wl]  disp3(aN),xP         (4th line here if it has wrong stride)
 move.[wl]  disp4(aN),xQ
 aN is address register or sp.
+regs_list <= number of analyzed lines.
 Where disp1 to disp4 are increasing displacements with 1, 2, or 3 wrong strides.
 Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with increasing reg index per type.
+```
+
+```asm
+Masking for multiplication by an immediate followed by masking the first mask.
+and.w   #mask,dN      ->    moveq   #mask,dP          ; Saves 4 cycles
+lsl.w   #val,dN             and.w   dP,dN
+move.w  dM,dP               lsl.w   #val,dN
+and.w   #mask,dP            and.w   dM,dP
+Where dN != dM != dP
+```
+
+```asm
+Masking for multiplication by an immediate followed by masking the first mask.
+and.w   #mask,dN      ->    moveq   #mask,dP          ; Saves 4 cycles
+lsl.w   #val,dN             and.w   dP,dN
+moveq   #mask,dP            lsl.w   #val,dN
+and.w   dM,dP               and.w   dM,dP
+Where dN != dM != dP
 ```
 
 ```asm
@@ -3101,6 +3120,20 @@ move.w  symbol_or_mem[+-M],-(sp)        move.w    symbol_or_mem[+-M],-(sp)
 sub*.s  #2,sp                           move.w    symbol_or_mem[+-L],-4(sp)
 move.w  symbol_or_mem[+-L],-(sp)        subq.s    #6,sp
 sub*.s  #2,sp
+```
+
+```asm
+Move from consecutive memory indirection to random memory indirection.
+Re order instructions to take advantage of auto increment.
+move.w  (aN),(aM)        ->    move.w  (aN)+,(aM)+          ; Saves [28,36] cycles. Leaves aN different.
+addq.s  #4,aM                  move.w  (aN)+,(aM)+
+move.w  2(aN),-2(aM)           move.w  (aN)+,(aP)+
+move.w  4(aN),(aP)             move.w  (aN)+,(aP)+
+addq.s  #4,aP                  subq.w  #8,aN  <-- only if aN is used afterwards.
+move.w  6(aN),-2(aP)
+aN != aM != aP
+Ensure aN is not used anymore or cleared/overwritten before use.
+If aN is used then subtract all the increments.
 ```
 
 ```asm

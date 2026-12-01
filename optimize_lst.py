@@ -569,6 +569,30 @@ def cached_extract_registers(regs_encoded: str, operation_type: int) -> list[str
     ordered_list = sort_regs(regs_list)
     return ordered_list
 
+def merge_sorted_unique(a: list[str], b: list[str]) -> list[str]:
+    """
+    Merge lists a and b without duplicates. a and b already sorted.
+    """
+    la, lb = len(a), len(b)
+    i = j = 0
+    ka = a[0] if la else None
+    kb = b[0] if lb else None
+    out, last, have = [], None, False
+    append = out.append
+    while i < la or j < lb:
+        if j >= lb or (i < la and ka <= kb):
+            k, v = ka, a[i]
+            i += 1
+            ka = a[i] if i < la else None
+        else:
+            k, v = kb, b[j]
+            j += 1
+            kb = b[j] if j < lb else None
+        if not have or k != last:
+            append(v)
+            last, have = k, True
+    return out
+
 FUNCTION_DECLARATION_REGEX = re.compile(
     r'^\s*'                # Optional leading whitespace
     r'\.type\s+'           # .type followed by at least one whitespace
@@ -5633,6 +5657,9 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                 # We now want to continue the analisys for a better cost based choice
                                 #return (optimized_lines, 7)
 
+        # TODO: add here the movem pattern that accepts gaps on ordered regs.
+        # See: Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
+
         # Keep the best choice
         if saved_cycles > 0:
             return (saved_optimized_lines, 7)
@@ -6500,6 +6527,9 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                 # We now want to continue the analisys for a better cost based choice
                                 #return (optimized_lines, 6)
 
+        # TODO: add here the movem pattern that accepts gaps on ordered regs.
+        # See: Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
+
         # Keep the best choice
         if saved_cycles > 0:
             return (saved_optimized_lines, 6)
@@ -6508,31 +6538,70 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
 
         # Pushing word memory values into stack with word adjustments for ABI long args compliance.
         # move.w  symbol_or_mem[+-N],-(sp)   ->   move.w    symbol_or_mem[+-N],-(sp)     ; Saves 4 cycles
-        # sub*.s  #2,sp                           subq.s    #2,sp
+        # sub*.s  #2,sp                           subq.w    #2,sp
         # move.w  symbol_or_mem[+-M],-(sp)        move.w    symbol_or_mem[+-M],-(sp)
-        # sub*.s  #2,sp                           move.w    symbol_or_mem[+-L],-8(sp)
-        # move.w  symbol_or_mem[+-L],-(sp)        subq.s    #6,sp
+        # sub*.s  #2,sp                           move.w    symbol_or_mem[+-L],-4(sp)
+        # move.w  symbol_or_mem[+-L],-(sp)        subq.w    #6,sp
         # sub*.s  #2,sp
-        matchA = re_match(r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)', line_A)
+        push_word_symbol_into_sp = r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)'
+        matchA = re_match(push_word_symbol_into_sp, line_A)
         if matchA:
-            matchB = re_match(r'^\s*(sub|suba|subq)\.([bwl])\s+#2,\s*%sp', line_B)
+            subtract_2_from_sp = r'^\s*(sub|suba|subq)\.[wl]\s+#2,\s*%sp'
+            matchB = re_match(subtract_2_from_sp, line_B)
             if matchB:
-                matchC = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)', line_C)
+                matchC = re_match(push_word_symbol_into_sp, line_C)
                 if matchC:
-                    matchD = re_match(r'^\s*(sub|suba|subq)\.([bwl])\s+#2,\s*%sp', line_D)
+                    matchD = re_match(subtract_2_from_sp, line_D)
                     if matchD:
-                        matchE = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)', line_E)
+                        matchE = re_match(push_word_symbol_into_sp, line_E)
                         if matchE:
-                            matchF = re_match(r'^\s*(sub|suba|subq)\.([bwl])\s+#2,\s*%sp', line_F)
+                            matchF = re_match(subtract_2_from_sp, line_F)
                             if matchF:
-                                s_sub = matchB.group(2)
                                 optimized_lines = [
                                     line_A,
-                                    f'{matchA.group(1)}subq.{s_sub}{matchA.group(2)}#2,%sp',
+                                    f'{matchA.group(1)}subq.w{matchA.group(2)}#2,%sp',
                                     line_C,
                                     line_E.replace('-(%sp)', '-4(%sp)', 1),
-                                    f'{matchA.group(1)}subq.{s_sub}{matchA.group(2)}#6,%sp'
+                                    f'{matchA.group(1)}subq.w{matchA.group(2)}#6,%sp'
                                 ]
+                                return (optimized_lines, 6)
+
+        # Move from consecutive memory indirection to random memory indirection.
+        # Re order instructions to take advantage of auto increment.
+        # move.w  (aN),(aM)        ->    move.w  (aN)+,(aM)+          ; Saves [28,36] cycles. Leaves aN different.
+        # addq.s  #4,aM                  move.w  (aN)+,(aM)+
+        # move.w  2(aN),-2(aM)           move.w  (aN)+,(aP)+
+        # move.w  4(aN),(aP)             move.w  (aN)+,(aP)+
+        # addq.s  #4,aP                  subq.w  #8,aN  <-- only if aN is used afterwards.
+        # move.w  6(aN),-2(aP)
+        # aN != aM != aP
+        # Ensure aN is not used anymore or cleared/overwritten before use.
+        # If aN is used then subtract all the increments.
+        matchA = re_match(r'^(\s*)move\.w(\s+)\((%a[0-7])\),\s*\((%a[0-7])\)\s*(?:;.*)?$', line_A)
+        if matchA:
+            aN = matchA.group(3)
+            aM = matchA.group(4)
+            add_4_to_addr_reg = r'^\s*(add|adda|addq)\.[wl]\s+#4,\s*(%a[0-7])'
+            matchB = re_match(add_4_to_addr_reg, line_B)
+            if matchB and aM == matchB.group(2) and aN != aM:
+                matchC = re_match(r'^\s*move\.w\s+2\((%a[0-7])\),\s*-2\((%a[0-7])\)\s*(?:;.*)?$', line_C)
+                if matchC and aN == matchC.group(1) and aM == matchC.group(2):
+                    matchD = re_match(r'^\s*move\.w\s+4\((%a[0-7])\),\s*\((%a[0-7])\)\s*(?:;.*)?$', line_D)
+                    if matchD and aN == matchD.group(1) and aN != matchD.group(2) and aM != matchD.group(2):
+                        aP = matchD.group(2)
+                        matchE = re_match(add_4_to_addr_reg, line_E)
+                        if matchE and aP == matchE.group(2):
+                            matchF = re_match(r'^\s*move\.w\s+6\((%a[0-7])\),\s*-2\((%a[0-7])\)\s*(?:;.*)?$', line_F)
+                            if matchF and aN == matchF.group(1) and aP == matchF.group(2):
+                                is_aN_used_afterwards = is_reg_used_before_overwritten_or_cleared_afterwards(aN, i_line, lines, modified_lines, 6)
+                                optimized_lines = [
+                                    f'{matchA.group(1)}move.w{matchA.group(2)}({aN})+,({aM})+',
+                                    f'{matchA.group(1)}move.w{matchA.group(2)}({aN})+,({aM})+',
+                                    f'{matchA.group(1)}move.w{matchA.group(2)}({aN})+,({aP})+',
+                                    f'{matchA.group(1)}move.w{matchA.group(2)}({aN})+,({aP})+'
+                                ]
+                                if is_aN_used_afterwards:
+                                    optimized_lines.append(f'{matchA.group(1)}subq.w{matchA.group(2)}#8,{aN}')
                                 return (optimized_lines, 6)
 
         # This pattern comes up after applying optimization for lsr.w #8,dN.
@@ -7685,6 +7754,9 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 # We now want to continue the analisys for a better cost based choice
                                 #return (optimized_lines, 5)
 
+        # TODO: add here the movem pattern that accepts gaps on ordered regs.
+        # See: Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
+
         # Keep the best choice
         if saved_cycles > 0:
             return (saved_optimized_lines, 5)
@@ -8769,19 +8841,17 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                 # We now want to continue the analisys for a better cost based choice
                                 #return (optimized_lines, 4)
 
-        # Keep the best choice
-        if saved_cycles > 0:
-            return (saved_optimized_lines, 4)
-
         # Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
-        # The gap left by the wrong stride will be filled by a free register.
+        # The missing word/long left by the wrong stride will be filled with a free register.
         # move.[wl]  disp1(aN),xN    ->   (1st line here if it has wrong stride)      ; Saves [4,8,12] cycles
         # move.[wl]  disp2(aN),xM         movem.[wl] disp(aN),regs_list
         # move.[wl]  disp3(aN),xP         (4th line here if it has wrong stride)
         # move.[wl]  disp4(aN),xQ
         # aN is address register or sp.
+        # regs_list <= number of analyzed lines.
         # Where disp1 to disp4 are increasing displacements with 1, 2, or 3 wrong strides.
         # Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with increasing reg index per type.
+        # When analyzing 4 lines we have to get at least 3 regs in order so the use of movem can actually saves cycles.
         matchA = move_disp_aN_into_xN_pattern.match(line_A)
         if matchA:
             matchB = move_disp_aN_into_xN_pattern.match(line_B)
@@ -8806,7 +8876,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                     # Same address registers?
                     are_same_aregs = aregA and aregA == aregB and aregC and aregC == aregB and aregD and aregD == aregC
-                    # Only if first or last 3 xregs are in order due to min movem amount of regs to save on cycles
+                    # Only if first or last 3 xregs are in order due to min movem amount of regs required to start saving on cycles count
                     are_first_three_xregs_sorted = are_regs_sorted([matchA.group(7), matchB.group(7), matchC.group(7)])
                     are_last_three_xregs_sorted = are_regs_sorted([matchB.group(7), matchC.group(7), matchD.group(7)])
 
@@ -8823,10 +8893,9 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                         for i in range(1, len(disps)):
                             actual_gap = disps[i] - disps[i-1]
                             xregs_increasing = register_order.index(xregs[i-1]) < register_order.index(xregs[i])
-
-                            # If the gap is larger than expected stride and the involved xregs are increasing, 
-                            # save the wrong gap at index
-                            if actual_gap > stride and xregs_increasing:
+                            # If the gap is larger than expected stride but up to 2 strides far, 
+                            # and the involved xregs are increasing, then save the wrong gap at index
+                            if actual_gap > stride and actual_gap <= 2*stride and xregs_increasing:
                                 wrong_stride_gaps_with_increasing_xreg[i] = actual_gap
 
                         # Special case when there is a wrong gap between dispA and dispB but is correct between dispB and dispC,
@@ -8851,24 +8920,26 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                         #print(f"disp(aN) with wrong gaps: {disp_aN_with_wrong_gaps}")
 
-                        # Separate used regs
+                        # Separate used regs by reg type
                         used_data_regs = [r for r in xregs if r.startswith('%d')]
                         used_addr_regs = [r for r in xregs if r.startswith('%a')]
 
                         # Get free data regs
                         free_data_regs_1 = find_free_after_use_DATA_regs(used_data_regs, i_line, lines, modified_lines, 4)
-                        free_data_regs_2 = find_unused_DATA_regs(used_data_regs, i_line, lines, modified_lines, 4)
+                        free_data_regs_2 = [None]# TODO: find_unused_DATA_regs(used_data_regs, i_line, lines, modified_lines, 4)
                         free_data_regs_1 = [] if free_data_regs_1[0] is None else free_data_regs_1
                         free_data_regs_2 = [] if free_data_regs_2[0] is None else free_data_regs_2
-                        free_data_regs = sorted(list(set(free_data_regs_1) | set(free_data_regs_2)), key=lambda r: int(r[2:]))
+                        free_data_regs = merge_sorted_unique(free_data_regs_1, free_data_regs_2)
 
                         # Get free address regs
                         free_addr_regs_1 = find_free_after_use_ADDRESS_regs(used_addr_regs, i_line, lines, modified_lines, 4)
-                        free_addr_regs_2 = find_unused_ADDRESS_regs(used_addr_regs, i_line, lines, modified_lines, 4)
+                        free_addr_regs_2 = [None]# TODO: find_unused_ADDRESS_regs(used_addr_regs, i_line, lines, modified_lines, 4)
                         free_addr_regs_1 = [] if free_addr_regs_1[0] is None else free_addr_regs_1
                         free_addr_regs_2 = [] if free_addr_regs_2[0] is None else free_addr_regs_2
-                        free_addr_regs = sorted(list(set(free_addr_regs_1) | set(free_addr_regs_2)), key=lambda r: int(r[2:]))
-                        
+                        aux_set = set(free_addr_regs_1)
+                        aux_set.update(free_addr_regs_2)
+                        free_addr_regs = merge_sorted_unique(free_addr_regs_1, free_addr_regs_2)
+
                         free_regs = free_data_regs + free_addr_regs
                         #print(f"free_regs: {free_regs}")
 
@@ -8878,11 +8949,11 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                         #    A consecutively immediate smaller reg than d2 is d1 (or whatever is prio to d2)
 
                         # Visit wrong_stride_gaps_with_increasing_xreg[].
-                        # If wrong_stride_gaps_with_increasing_xreg[0] != 0 (ie wrong gap) then we need a free reg consecutively immediate bigger 
-                        # than the reg in xregs[0] but smaller than xregs[1].
-                        # For the remaining wrong_stride_gaps_with_increasing_xreg[i] != 0 we need a free reg consecutively immediate smaller than 
-                        # the reg in xregs[i] but bigger than xregs[i-1].
-                        # Once a free reg is picked it has to be removed.
+                        # If wrong_stride_gaps_with_increasing_xreg[0] != 0 (ie wrong gap) then we need a free reg 
+                        # consecutively immediate bigger than the reg in xregs[0] but smaller than xregs[1].
+                        # For the remaining wrong_stride_gaps_with_increasing_xreg[i] != 0 we need a free reg 
+                        # consecutively immediate smaller than the reg in xregs[i] but bigger than xregs[i-1].
+                        # Picked free regs are removed from free_regs[].
                         additional_regs = []
 
                         for gap_index in range(len(wrong_stride_gaps_with_increasing_xreg)):
@@ -8916,71 +8987,144 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                         if len(additional_regs) > 0 and len(additional_regs) == disp_aN_with_wrong_gaps:
 
-                            if add_regs_into_push_pop_if_not_scratch_or_in_interrupt(additional_regs, i_line, lines, modified_lines):
+                            # TODO: Uncomment and indent the body once add_regs_into_push_pop_if_not_scratch_or_in_interrupt is fixed
+                            #if add_regs_into_push_pop_if_not_scratch_or_in_interrupt(additional_regs, i_line, lines, modified_lines):
 
-                                xregs_for_movem = []
+                            xregs_for_movem = []
 
-                                # Only add first xreg if it is in correct increasing order
-                                if register_order.index(xregs[0]) < register_order.index(xregs[1]):
-                                    xregs_for_movem.append(xregs[0])
+                            local_saved_cycles = 12
 
-                                if wrong_stride_gaps_with_increasing_xreg[0] != 0:
-                                    xregs_for_movem.append(additional_regs.pop(0))
-                                if wrong_stride_gaps_with_increasing_xreg[1] != 0:
-                                    xregs_for_movem.append(additional_regs.pop(0))
-                                xregs_for_movem.append(xregs[1])
-                                if wrong_stride_gaps_with_increasing_xreg[2] != 0:
-                                    xregs_for_movem.append(additional_regs.pop(0))
-                                xregs_for_movem.append(xregs[2])
-                                if wrong_stride_gaps_with_increasing_xreg[3] != 0:
-                                    xregs_for_movem.append(additional_regs.pop(0))
+                            # Only add first xreg if it is in correct increasing order
+                            if register_order.index(xregs[0]) < register_order.index(xregs[1]):
+                                xregs_for_movem.append(xregs[0])
 
-                                # Only add last xreg if it is in correct increasing order
-                                if register_order.index(xregs[3]) > register_order.index(xregs[2]):
-                                    xregs_for_movem.append(xregs[0])
+                            if wrong_stride_gaps_with_increasing_xreg[0] != 0:
+                                xregs_for_movem.append(additional_regs.pop(0))
+                                local_saved_cycles -= 4
+                            if wrong_stride_gaps_with_increasing_xreg[1] != 0:
+                                xregs_for_movem.append(additional_regs.pop(0))
+                                local_saved_cycles -= 4
+                            xregs_for_movem.append(xregs[1])
+                            if wrong_stride_gaps_with_increasing_xreg[2] != 0:
+                                xregs_for_movem.append(additional_regs.pop(0))
+                                local_saved_cycles -= 4
+                            xregs_for_movem.append(xregs[2])
+                            if wrong_stride_gaps_with_increasing_xreg[3] != 0:
+                                xregs_for_movem.append(additional_regs.pop(0))
+                                local_saved_cycles -= 4
 
-                                # Format the register list for movem
-                                xregs_for_movem_str = '/'.join(f'{r}' for r in xregs_for_movem)
+                            # Only add last xreg if it is in correct increasing order
+                            if register_order.index(xregs[3]) > register_order.index(xregs[2]):
+                                xregs_for_movem.append(xregs[0])
 
-                                # First xreg is not in correct increasing order
-                                if register_order.index(xregs[0]) > register_order.index(xregs[1]):
-                                    first_disp = '' if dispA + stride == 0 else dispA + stride
-                                    optimized_lines = [
-                                        line_A,
-                                        f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xregs_for_movem_str}'
-                                    ]
-                                    return (optimized_lines, 4)
-                                # Last xreg is not in correct increasing order
-                                elif register_order.index(xregs[2]) > register_order.index(xregs[3]):
-                                    first_disp = '' if dispA == 0 else dispA
-                                    optimized_lines = [
-                                        f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xregs_for_movem_str}',
-                                        line_D
-                                    ]
-                                    return (optimized_lines, 4)
+                            # Format the register list for movem
+                            xregs_for_movem_str = '/'.join(f'{r}' for r in xregs_for_movem)
+
+                            optimized_lines: list[str]
+
+                            # First xreg is not in correct increasing order
+                            if register_order.index(xregs[0]) > register_order.index(xregs[1]):
+                                first_disp = '' if dispA + stride == 0 else dispA + stride
+                                local_saved_cycles -= 4
+                                optimized_lines = [
+                                    line_A,
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xregs_for_movem_str}'
+                                ]
+                            # Last xreg is not in correct increasing order
+                            elif register_order.index(xregs[2]) > register_order.index(xregs[3]):
+                                first_disp = '' if dispA == 0 else dispA
+                                local_saved_cycles -= 4
+                                optimized_lines = [
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xregs_for_movem_str}',
+                                    line_D
+                                ]
+                            # All regs are in order
+                            else:
+                                first_disp = '' if dispA == 0 else dispA
+                                optimized_lines = [
+                                    f'{matchA.group(1)}movem.{sA}{matchA.group(3)}{first_disp}({aregA}),{xregs_for_movem_str}'
+                                ]
+
+                            # Save for cost based calculation
+                            if local_saved_cycles > saved_cycles:
+                                saved_cycles = local_saved_cycles
+                                saved_optimized_lines = optimized_lines
+
+                            # We now want to continue the analisys for a better cost based choice
+                            #return (optimized_lines, 4)
+
+        # Keep the best choice
+        if saved_cycles > 0:
+            return (saved_optimized_lines, 4)
 
     if USE_COOL_OPTIMIZATIONS:
 
-        # Pushing word memory values into stack with word adjustments for ABI long args compliance.
-        # move.w     symbol_or_mem,-(sp)    ->    move.w     symbol_or_mem,-(sp)      ; Saves 4 cycles
-        # sub*.[wl]  #2,sp                        move.w     symbol_or_mem,-4(sp)
-        # move.w     symbol_or_mem,-(sp)          subq.[wl]  #6,sp
-        # sub*.[wl]  #2,sp
-        # Where:
-        #  symbol_or_mem[.wl][+-N][.bwl]
-        matchA = re_match(r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)', line_A)
+        # Masking for multiplication by an immediate followed by masking the first mask.
+        matchA = re_match(r'^(\s*)(and|andi)\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            matchB = re_match(r'^\s*(sub|suba|subq)\.([wl])\s+#2,\s*%sp', line_B)
+            mask = parseConstantUnsigned(matchA.group(4))
+            dN = matchA.group(5)
+            matchB = re_match(r'^\s*lsl\.w\s+#(\d+),\s*(%d[0-7])', line_B)
+            if matchB and dN == matchB.group(2):
+
+                # Masking for multiplication by an immediate followed by masking the first mask.
+                # and.w   #mask,dN      ->    moveq   #mask,dP          ; Saves 4 cycles
+                # lsl.w   #val,dN             and.w   dP,dN
+                # move.w  dM,dP               lsl.w   #val,dN
+                # and.w   #mask,dP            and.w   dM,dP
+                # Where dN != dM != dP
+                matchC = re_match(r'^\s*move\.w\s+(%d[0-7]),\s*(%d[0-7])', line_C)
+                if matchC and dN != matchC.group(1) and dN != matchC.group(2):
+                    dM = matchC.group(1)
+                    dP = matchC.group(2)
+                    matchD = re_match(r'^\s*and\.w\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_D)
+                    if matchD and dP == matchD.group(2) and mask == parseConstantUnsigned(matchD.group(1)):
+                        optimized_lines = [
+                            f'{matchA.group(1)}moveq{matchA.group(3)}#{mask},{dP}',
+                            f'{matchA.group(1)}and.w{matchA.group(3)}{dP},{dN}',
+                            line_B,
+                            f'{matchA.group(1)}and.w{matchA.group(3)}{dM},{dP}'
+                        ]
+                        return (optimized_lines, 4)
+
+                # Masking for multiplication by an immediate followed by masking the first mask.
+                # and.w   #mask,dN      ->    moveq   #mask,dP          ; Saves 4 cycles
+                # lsl.w   #val,dN             and.w   dP,dN
+                # moveq   #mask,dP            lsl.w   #val,dN
+                # and.w   dM,dP               and.w   dM,dP
+                # Where dN != dM != dP
+                matchC = re_match(r'^\s*moveq(\.l)?\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_C)
+                if matchC and dN != matchC.group(3) and mask == parseConstantUnsigned(matchC.group(2)):
+                    dP = matchC.group(3)
+                    matchD = re_match(r'^\s*and\.w\s+(%d[0-7]),\s*(%d[0-7])', line_D)
+                    if matchD and dN != matchD.group(1) and dP == matchD.group(2):
+                        optimized_lines = [
+                            line_C,
+                            f'{matchA.group(1)}and.w{matchA.group(3)}{dP},{dN}',
+                            line_B,
+                            line_D
+                        ]
+                        return (optimized_lines, 4)
+
+        # Pushing word memory values into stack with word adjustments for ABI long args compliance.
+        # move.w     symbol_or_mem[+-N],-(sp)    ->    move.w     symbol_or_mem[+-N],-(sp)      ; Saves 4 cycles
+        # sub*.[wl]  #2,sp                             move.w     symbol_or_mem[+-M],-4(sp)
+        # move.w     symbol_or_mem[+-M],-(sp)          subq.w     #6,sp
+        # sub*.[wl]  #2,sp
+        push_word_symbol_into_sp = r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)'
+        matchA = re_match(push_word_symbol_into_sp, line_A)
+        if matchA:
+            subtract_2_from_sp = r'^\s*(sub|suba|subq)\.[wl]\s+#2,\s*%sp'
+            matchB = re_match(subtract_2_from_sp, line_B)
             if matchB:
-                matchC = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)', line_C)
+                matchC = re_match(push_word_symbol_into_sp, line_C)
                 if matchC:
-                    matchD = re_match(r'^\s*(sub|suba|subq)\.([wl])\s+#2,\s*%sp', line_D)
+                    matchD = re_match(subtract_2_from_sp, line_D)
                     if matchD:
-                        s_sub = matchB.group(2)
                         optimized_lines = [
                             line_A,
                             line_C.replace('-(%sp)', '-4(%sp)', 1),
-                            f'{matchA.group(1)}subq.{s_sub}{matchA.group(2)}#6,%sp'
+                            f'{matchA.group(1)}subq.w{matchA.group(2)}#6,%sp'
                         ]
                         return (optimized_lines, 4)
 
@@ -8994,8 +9138,8 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
         #   Displacement in disp(sp) is optional
         matchA = re_match(r'^(\s*)(and|andi)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_A)
         if matchA:
-            dN = matchA.group(5)
             mask = parseConstantUnsigned(matchA.group(4))
+            dN = matchA.group(5)
             if mask == 65535:
                 matchB = re_match(r'^\s*add\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
                 if matchB and dN == matchB.group(1) and dN == matchB.group(2):
@@ -16624,7 +16768,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
             return ([optimized_line], True)
 
     # If -32768 <= val <= 32767.
-    # suba.l  #val,An     ->   suba.w   #val,An       ; Saves [4,8] cycles.
+    # suba.l  #val,An     ->   suba.w   #val,An       ; Saves 4 cycles.
     # Take advantage of sign extension of the source. The final operation over An is always long.
     match = re_match(r'^(\s*)(suba|sub)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:

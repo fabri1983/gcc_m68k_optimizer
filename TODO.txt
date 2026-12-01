@@ -121,8 +121,7 @@ Multiplication by a negative constant: see the comments in the optimizer script 
 
 Multiline instructions
 ======================
-Do next for 6 lines and for 3 lines. See example at big_tilemap.opt.s line 2505 (prepareMapDataRow_MTI16_BI16).
-Is also similar to: Pushing word memory values into stack with word adjustments for ABI long args compliance.
+Do next for 3 lines.
 # Move from consecutive memory indirection to random memory indirection.
 # Re order instructions to take advantage of auto increment.
 move.w  (%aN),(%aM)        ->    move.w  (aN)+,(aM)+          ; Saves [28,36] cycles. Leaves aN different.
@@ -132,7 +131,7 @@ move.w  4(%aN),(%aP)             move.w  (aN)+,(aP)+
 addq.s  #4,%aP                   subq.w  #8,aN  <-- only if aN is used afterwards.
 move.w  6(%aN),-2(%aP)
 # Ensure aN is not used anymore or cleared/overwritten before use.
-# If aN is used then subtract all the increments if <= 8.
+# If aN is used then subtract all the increments.
 
 Next optimization only valid for 3 or more disp(sp).
 (see: Pushing word memory values into stack with word adjustments for ABI long args compliance)
@@ -194,8 +193,8 @@ move.l 28(a2),(a6)          move.l (a2),(a6)
 
 
 
-Assembler useful functions
-==========================
+Useful hacks
+============
 # Sign: sets d1=0 if d0=0, d1=1 if d0>0, or d1=-1 if d0<0
 add.s   d0,d0
 subx.s  d1,d1
