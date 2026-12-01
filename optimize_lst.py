@@ -4327,8 +4327,9 @@ IS_ROR_INSTRUCTION_REGEX = re.compile(r'^\s*ror\.[bwl]\s+[^,]+,\s*%d[0-7]')
 
 IS_ROXL_INSTRUCTION_REGEX = re.compile(r'^\s*roxl\.[bwl]\s+[^,]+,\s*%d[0-7]')
 
+# Only for sizes w/l
 move_disp_aN_into_xN_pattern = re.compile(
-    r'^(\s*)(?:move|movea)\.([wl])(\s+)'  # move.[w/l] or movea.[w/l]
+    r'^(\s*)(?:movea?)\.([wl])(\s+)'      # move.[w/l] or movea.[w/l]
     r'(?:'                                # Non-capturing group
         r'(-?\d+(?:[\-\+]\d+)?)\((%a[0-7]|%sp)\)'   # disp(aN) where disp can be disp[+-N]
         r'|'                              # OR
@@ -8992,6 +8993,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                             xregs_for_movem = []
 
+                            # Max cycles saving if we'd had only 1 stride gap
                             local_saved_cycles = 12
 
                             # Only add first xreg if it is in correct increasing order
@@ -9015,7 +9017,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                             # Only add last xreg if it is in correct increasing order
                             if register_order.index(xregs[3]) > register_order.index(xregs[2]):
-                                xregs_for_movem.append(xregs[0])
+                                xregs_for_movem.append(xregs[3])
 
                             # Format the register list for movem
                             xregs_for_movem_str = '/'.join(f'{r}' for r in xregs_for_movem)

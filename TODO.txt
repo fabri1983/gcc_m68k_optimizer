@@ -68,7 +68,7 @@ Revisit all patterns clr.s <ea>. Now they can use find_regs_holding_zero().
 Review add_regs_into_push_pop_if_not_scratch_or_in_interrupt().
 Review if_reg_not_used_anymore_then_remove_from_push_pop(), and use it on every pattern that leaves dN/aN free.
 
-Create Cost Based Check: count cycles of an optimized routine before and after.
+Create Cost Based Check for routines: count cycles of an optimized routine before and after.
 
 Revisit the removal of mem evaluation on constants or symbols having a .[wl]. Eg: move.w  #0x9FC0, (0xC00004).l
 
@@ -102,7 +102,7 @@ Test the new division optimization.
 Single instruction
 ==================
 Clear upper word of dN.
-We must know for sure dN holds val such that: (val & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (val & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START
+We must ensure dN holds val such that: (val & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (val & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START
 and.l  #0xFFFF,dN   ->   ext.l   dN          ; Saves 12 cycles.
 
 Replace usage of immediate by register.
@@ -115,7 +115,7 @@ if val == 0:
         pick any data reg dM starting with '%d' from regs_holding_zero such that is not in <ea>
 Extend for other values.
 
-Multiplication by a negative constant: see the comments in the optimizer script and implement accordingly.
+Multiplication by a negative constant: see the comments in the optimize_mul_patterns.py script and implement accordingly.
 
 
 
@@ -132,20 +132,6 @@ addq.s  #4,%aP                   subq.w  #8,aN  <-- only if aN is used afterward
 move.w  6(%aN),-2(%aP)
 # Ensure aN is not used anymore or cleared/overwritten before use.
 # If aN is used then subtract all the increments.
-
-Next optimization only valid for 3 or more disp(sp).
-(see: Pushing word memory values into stack with word adjustments for ABI long args compliance)
-Adding same immediate value into subsequent memory by indirect addressing.
-addq.w #1,44(sp)                      ->    lea 44(sp),aM                ; Saves 4 cycles
-0, 1, or 2 instructions here.               addq.w #1,(aM)+
-  Where sp pointer is not modified.         instructions gathered in-between (if any)
-  Grab all used address regs.               addq.w #1,(aM)+
-addq.w #1,46(sp)                            instructions gathered in-between (if any)
-0, 1, or 2 instructions here.               addq.w #1,(aM)
-  Where sp pointer is not modified. 
-  Grab all used address regs.
-addq.w #1,48(sp)
-Needs a free address register aM.
 
 # Gcc built-in signed multiplication with sign extension.
 # Replace by simple muls.w.
