@@ -10,7 +10,7 @@
 | [`optimizeMultiLines_2`](#optimizemultilines_2) | 153 |
 | [`optimizeMultiLines_3`](#optimizemultilines_3) | 37 |
 | [`optimizeMultiLines_4`](#optimizemultilines_4) | 47 |
-| [`optimizeMultiLines_5`](#optimizemultilines_5) | 23 |
+| [`optimizeMultiLines_5`](#optimizemultilines_5) | 24 |
 | [`optimizeMultiLines_6`](#optimizemultilines_6) | 17 |
 | [`optimizeMultiLines_7`](#optimizemultilines_7) | 9 |
 | [`optimizeMultiLines_8`](#optimizemultilines_8) | 5 |
@@ -2403,14 +2403,16 @@ Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type,
 ```asm
 Move pseudo-consecutive words or longs with fixed stride but 1, 2, or 3 wrong strides.
 The missing word/long left by the wrong stride will be filled with a free register.
-move.[wl]  disp1(aN),xN    ->   (1st line here if it has wrong stride)      ; Saves [4,8,12] cycles
+move.[wl]  disp1(aN),xN    ->   (1st line here if it is out of order)       ; Saves [4,8,12] cycles for words, 8 cycles for longs.
 move.[wl]  disp2(aN),xM         movem.[wl] disp(aN),regs_list
-move.[wl]  disp3(aN),xP         (4th line here if it has wrong stride)
+move.[wl]  disp3(aN),xP         (4th line here if it is out of order)
 move.[wl]  disp4(aN),xQ
 aN is address register or sp.
-regs_list <= number of analyzed lines.
+regs_list >= number of analyzed lines (each wrong stride adds one filler reg).
 Where disp1 to disp4 are increasing displacements with 1, 2, or 3 wrong strides.
 Where xN,xM,xP,xQ are already sorted by data reg type and then address reg type, with increasing reg index per type.
+When analyzing 4 lines we have to get at least 3 consecutive lines with regs in order so the use of movem can actually saves cycles.
+The movem can cover the 4 lines, or 3 lines (1st or 4th line left out).
 ```
 
 ```asm
@@ -2897,6 +2899,22 @@ move.[wl]  disp5(aN),xR    <- this could be whatever line
 aN is address register or sp.
 Where disp1 to disp5 are consecutive displacements with the correct stride: +2 for word, +4 for long.
 Where xN,xM,xP,xQ,xR are already sorted by data reg type and then address reg type, with consecutive reg index per type.
+```
+
+```asm
+Move pseudo-consecutive words or longs with fixed stride but 1, 2, 3, or 4 wrong strides.
+The missing word/long left by the wrong stride will be filled with a free register.
+move.[wl]  disp1(aN),xN    ->   (1st line(s) here if they are out of order)       ; Saves [4,8,12,16,20] cycles for words, [8,16] cycles for longs.
+move.[wl]  disp2(aN),xM         movem.[wl] disp(aN),regs_list
+move.[wl]  disp3(aN),xP         (4th and/or 5th line here if they are out of order)
+move.[wl]  disp4(aN),xQ
+move.[wl]  disp5(aN),xR
+aN is address register or sp.
+regs_list >= number of analyzed lines (each wrong stride adds one filler reg).
+Where disp1 to disp5 are increasing displacements with 1, 2, 3, or 4 wrong strides.
+Where xN,xM,xP,xQ,xR are already sorted by data reg type and then address reg type, with increasing reg index per type.
+When analyzing 5 lines we have to get at least 3 consecutive lines with regs in order so the use of movem can actually saves cycles.
+The movem can cover the 5 lines, or 4 lines (1st or 5th line left out), or 3 lines (1st+2nd, 1st+5th or 4th+5th lines left out).
 ```
 
 ```asm
