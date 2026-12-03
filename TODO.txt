@@ -121,6 +121,14 @@ Multiplication by a negative constant: see the comments in the optimize_mul_patt
 
 Multiline instructions
 ======================
+Check if the second lea is then optimized to lea -98+4(a0),a0
+[OPTIMIZED 81][ 24532] move.l #9830400,Sprites+254   ->   lea Sprites+254,%a0
+                       move.l #13893632,Sprites+258       move.l #9830400,(%a0)+
+                                                          move.l #13893632,(%a0)
+[OPTIMIZED 81][ 24552] move.l #14942208,Sprites+156  ->   lea Sprites+156,%a0
+                       move.l #19136512,Sprites+160       move.l #14942208,(%a0)+
+                                                          move.l #19136512,(%a0)
+
 Do next for 3 lines.
 # Move from consecutive memory indirection to random memory indirection.
 # Re order instructions to take advantage of auto increment.

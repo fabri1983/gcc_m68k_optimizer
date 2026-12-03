@@ -189,7 +189,7 @@ SYMBOL_OR_MEM_LOAD_BY_OFFSET_WINDOW_MAX_SIZE = 64
 
 # Helps to identify the many invocations of the plugin when gcc produce multi lto objects.
 # You can force one big fat lto object by using flag: -flto-partition=one
-THIS_INVOKE_ID: str = '0'
+THIS_INVOKE_ID: str = '00'
 
 # Registry for public functions
 _PUBLIC_FUNCS_AND_CLASSES: list[str] = []
@@ -212,16 +212,14 @@ def print_diff(original_lines: list[str], i_line: int, optimized_lines: list[str
         return
 
     # After the 1st line is printed with the log info, we need to compensate all the space at left needed for upcoming lines
-    left_padding_from_log = ''
+    left_padding_from_log = " " * 23
 
     # Logging line info
     log = ''
     if not SAVE_OPTIMIZATIONS:
         log = f'{Fore.GREEN}[CANDIDATE {THIS_INVOKE_ID}][{(i_line+1):6d}]{Style.RESET_ALL}'
-        left_padding_from_log = " " * (21 + 2)
     else:
         log = f'{Style.BRIGHT}{Fore.GREEN}[OPTIMIZED {THIS_INVOKE_ID}][{(i_line+1):6d}]{Style.RESET_ALL}'
-        left_padding_from_log = " " * (21 + 2)
 
     if not PRINT_LOG_IN_TWO_COLUMNS_FASHION:
         original_joined = " / ".join(lineOrig.lstrip() for lineOrig in original_lines)
@@ -13330,116 +13328,141 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([aQ], i_line, lines, modified_lines):
                         return (optimized_lines, 2)
 
-    # Move two word constants into memory indirection with post-increment or pre-decrement.
-    # move.w   #x,[-](aN)[+]   ->    move.l  #xy,[-](aN)[+]      ; Saves 4 cycles.
-    # move.w   #y,[-](aN)[+]
-    # xy = (x << 16) | (y & 0xffff)
-    move_constant_into_indirection_pattern = r'^(\s*)move\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-)?\((%a[0-7]|%sp)\)(\+)?'
-    matchA = re_match(move_constant_into_indirection_pattern, line_A)
+    # Move byte or word constants into memory indirection with post-increment or pre-decrement.
+    move_constant_byte_or_word_into_indirection_pattern = r'^(\s*)move\.([bw])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-)?\((%a[0-7]|%sp)\)(\+)?\s*(?:;.*)?$'
+    matchA = re_match(move_constant_byte_or_word_into_indirection_pattern, line_A)
     if matchA:
-        aN = matchA.group(5)
-        matchB = re_match(move_constant_into_indirection_pattern, line_B)
-        if matchB and aN == matchB.group(5):
-            x = parseConstantUnsigned(matchA.group(3))
-            y = parseConstantUnsigned(matchB.group(3))
-            xy = ((x << 16) | (y & 0xffff)) & 0xffffffff
-            is_post_inc = True if matchA.group(4) and matchB.group(4) else False
-            is_pre_decr = True if matchA.group(6) and matchB.group(6) else False
+        s = matchA.group(2)
+        aN = matchA.group(6)
+        matchB = re_match(move_constant_byte_or_word_into_indirection_pattern, line_B)
+        if matchB and s == matchB.group(2) and aN == matchB.group(6):
+            x = parseConstantUnsigned(matchA.group(4))
+            y = parseConstantUnsigned(matchB.group(4))
+            is_post_inc = True if matchA.group(5) and matchB.group(5) else False
+            is_pre_decr = True if matchA.group(7) and matchB.group(7) else False
             # Only one of them can be true
             if is_post_inc ^ is_pre_decr:
-                if is_post_inc:
-                    optimized_lines = [
-                        f'{matchA.group(1)}move.l{matchA.group(2)}#{xy},({aN})+'
-                    ]
-                    return (optimized_lines, 2)
-                else:  # is_pre_decr
-                    optimized_lines = [
-                        f'{matchA.group(1)}move.l{matchA.group(2)}#{xy},-({aN})'
-                    ]
-                    return (optimized_lines, 2)
-                    
 
-    # Move byte constants into consecutive memory.
-    move_constant_byte_to_mem_pattern = r'^(\s*)move\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?\s*(?:;.*)?$'
-    matchA = re_match(move_constant_byte_to_mem_pattern, line_A)
+                if s == 'b':
+                    # TODO: use control flow dict to find every load mem or symbol in aN just before reaching line_A.
+                    # If it's a symbol then we know is even. Otherwise we need to do parity check.
+                    # And account for every increment or decrement made on aN up to line_A.
+                    pass
+                    # NOTE: this pattern can not be used due to uncertainty of aN holding an even address.
+                    # Move byte constants into memory indirection with post-increment or pre-decrement.
+                    # move.b   #x,[-](aN)[+]    ->    move.w  #xy/yx,[-](aN)[+]      ; Saves 4 cycles.
+                    # move.b   #y,[-](aN)[+]
+                    # If post-increment: xy = (x << 8) | (y & 0xff)
+                    # If pre-decrement: yx = (y << 8) | (x & 0xff)
+
+                    # This optimization won't work if inside a sound related function
+                    # since we can only send bytes to the Z80 or Joy ports
+                    if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
+                        if is_post_inc:
+                            xy = ((x << 8) | (y & 0xff)) & 0xffff
+                            optimized_lines = [
+                                f'{matchA.group(1)}move.w{matchA.group(3)}#{xy},({aN})+'
+                            ]
+                            return (optimized_lines, 2)
+                        else:  # is_pre_decr
+                            yx = ((y << 8) | (x & 0xff)) & 0xffff
+                            optimized_lines = [
+                                f'{matchA.group(1)}move.w{matchA.group(3)}#{yx},-({aN})'
+                            ]
+                            return (optimized_lines, 2)
+
+                elif s == 'w':
+                    # Move word constants into memory indirection with post-increment or pre-decrement.
+                    # move.w   #x,[-](aN)[+]    ->    move.l  #xy/yx,[-](aN)[+]      ; Saves 4 cycles.
+                    # move.w   #y,[-](aN)[+]
+                    # If post-increment: xy = (x << 16) | (y & 0xffff)
+                    # If pre-decrement: yx = (y << 16) | (x & 0xffff)
+                    if is_post_inc:
+                        xy = ((x << 16) | (y & 0xffff)) & 0xffffffff
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.w{matchA.group(3)}#{xy},({aN})+'
+                        ]
+                        return (optimized_lines, 2)
+                    else:  # is_pre_decr
+                        yx = ((y << 16) | (x & 0xffff)) & 0xffffffff
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.w{matchA.group(3)}#{yx},-({aN})'
+                        ]
+                        return (optimized_lines, 2)
+
+    # Move byte or word constants into consecutive memory.
+    move_constant_byte_or_word_to_mem_pattern = r'^(\s*)move\.([bw])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?\s*(?:;.*)?$'
+    matchA = re_match(move_constant_byte_or_word_to_mem_pattern, line_A)
     if matchA:
-        matchB = re_match(move_constant_byte_to_mem_pattern, line_B)
-        if matchB:
-            x = parseConstantUnsigned(matchA.group(3))
-            y = parseConstantUnsigned(matchB.group(3))
-            mem1 = parseConstantSigned(matchA.group(4), 32)
-            mem2 = parseConstantSigned(matchB.group(4), 32)
+        s = matchA.group(2)
+        matchB = re_match(move_constant_byte_or_word_to_mem_pattern, line_B)
+        if matchB and s == matchB.group(2):
+            x = parseConstantUnsigned(matchA.group(4))
+            y = parseConstantUnsigned(matchB.group(4))
+            mem1 = parseConstantSigned(matchA.group(5), 32)
+            mem2 = parseConstantSigned(matchB.group(5), 32)
 
-            # Move byte constants into consecutive memory.
-            # If mem1+1 == mem2
-            # move.b   #x,mem1    ->    move.w  #xy,mem1       ; Saves 20 cycles.
-            # move.b   #y,mem2
-            # xy = (x << 8) | (y & 0xff)
-            # mem1 must be an even address
-            if (mem1 % 2 == 0) and mem1+1 == mem2:
-                # This optimization won't work if inside a sound related function
-                # since we can only send bytes to the Z80 ports
-                if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
-                    s_mem = '' if not matchA.group(5) else matchA.group(5)
-                    xy = ((x << 8) | (y & 0xff)) & 0xffff
+            if s == 'b':
+                # Move byte constants into consecutive memory.
+                # If mem1+1 == mem2
+                # move.b   #x,mem1    ->    move.w  #xy,mem1       ; Saves 20 cycles.
+                # move.b   #y,mem2
+                # xy = (x << 8) | (y & 0xff)
+                # mem1 must be an even address
+                if (mem1 % 2 == 0) and mem1+1 == mem2:
+                    # This optimization won't work if inside a sound related function
+                    # since we can only send bytes to the Z80 or Joy ports
+                    if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
+                        s_mem = '' if not matchA.group(6) else matchA.group(6)
+                        xy = ((x << 8) | (y & 0xff)) & 0xffff
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.w{matchA.group(3)}#{xy},{mem1}{s_mem}'
+                        ]
+                        return (optimized_lines, 2)
+
+                # Move byte constants into consecutive memory.
+                # If mem1-1 == mem2
+                # move.b   #x,mem1    ->    move.w  #yx,mem2       ; Saves 20 cycles.
+                # move.b   #y,mem2
+                # yx = (y << 8) | (x & 0xff)
+                # mem2 must be an even address
+                elif (mem2 % 2 == 0) and mem1-1 == mem2:
+                    # This optimization won't work if inside a sound related function
+                    # since we can only send bytes to the Z80 or Joy ports
+                    if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
+                        s_mem = '' if not matchA.group(6) else matchA.group(6)
+                        yx = ((y << 8) | (x & 0xff)) & 0xffff
+                        optimized_lines = [
+                            f'{matchA.group(1)}move.w{matchA.group(3)}#{yx},{mem2}{s_mem}'
+                        ]
+                        return (optimized_lines, 2)
+
+            elif s == 'w':
+                # Move word constants into consecutive memory.
+                # If mem1+2 == mem2
+                # move.w   #x,mem1    ->    move.l  #xy,mem1       ; Saves 12 cycles.
+                # move.w   #y,mem2
+                # xy = (x << 16) | (y & 0xffff)
+                if mem1+2 == mem2:
+                    s_mem = '' if not matchA.group(6) else matchA.group(6)
+                    xy = ((x << 16) | (y & 0xffff)) & 0xffffffff
                     optimized_lines = [
-                        f'{matchA.group(1)}move.w{matchA.group(2)}#{xy},{mem1}{s_mem}'
+                        f'{matchA.group(1)}move.l{matchA.group(3)}#{xy},{mem1}{s_mem}'
                     ]
                     return (optimized_lines, 2)
 
-            # Move byte constants into consecutive memory.
-            # If mem1-1 == mem2
-            # move.b   #x,mem1    ->    move.w  #yx,mem2       ; Saves 20 cycles.
-            # move.b   #y,mem2
-            # yx = (y << 8) | (x & 0xff)
-            # mem2 must be an even address
-            if (mem2 % 2 == 0) and mem1-1 == mem2:
-                # This optimization won't work if inside a sound related function
-                # since we can only send bytes to the Z80 ports
-                if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
-                    s_mem = '' if not matchA.group(5) else matchA.group(5)
-                    yx = ((y << 8) | (x & 0xff)) & 0xffff
+                # Move word constants into consecutive memory.
+                # If mem1-2 == mem2
+                # move.w   #x,mem1    ->    move.l  #yx,mem2       ; Saves 12 cycles.
+                # move.w   #y,mem2
+                # yx = (y << 16) | (x & 0xffff)
+                elif mem1-2 == mem2:
+                    s_mem = '' if not matchA.group(6) else matchA.group(6)
+                    yx = ((y << 16) | (x & 0xffff)) & 0xffffffff
                     optimized_lines = [
-                        f'{matchA.group(1)}move.w{matchA.group(2)}#{yx},{mem2}{s_mem}'
+                        f'{matchA.group(1)}move.l{matchA.group(3)}#{yx},{mem2}{s_mem}'
                     ]
                     return (optimized_lines, 2)
-
-    # Move word constants into consecutive memory.
-    move_constant_word_to_mem_pattern = r'^(\s*)move\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?\s*(?:;.*)?$'
-    matchA = re_match(move_constant_word_to_mem_pattern, line_A)
-    if matchA:
-        matchB = re_match(move_constant_word_to_mem_pattern, line_B)
-        if matchB:
-            x = parseConstantUnsigned(matchA.group(3))
-            y = parseConstantUnsigned(matchB.group(3))
-            mem1 = parseConstantSigned(matchA.group(4), 32)
-            mem2 = parseConstantSigned(matchB.group(4), 32)
-
-            # Move word constants into consecutive memory.
-            # If mem1+2 == mem2
-            # move.w   #x,mem1    ->    move.l  #xy,mem1       ; Saves 12 cycles.
-            # move.w   #y,mem2
-            # xy = (x << 16) | (y & 0xffff)
-            if mem1+2 == mem2:
-                s_mem = '' if not matchA.group(5) else matchA.group(5)
-                xy = ((x << 16) | (y & 0xffff)) & 0xffffffff
-                optimized_lines = [
-                    f'{matchA.group(1)}move.l{matchA.group(2)}#{xy},{mem1}{s_mem}'
-                ]
-                return (optimized_lines, 2)
-
-            # Move word constants into consecutive memory.
-            # If mem1-2 == mem2
-            # move.w   #x,mem1    ->    move.l  #yx,mem2       ; Saves 12 cycles.
-            # move.w   #y,mem2
-            # yx = (y << 16) | (x & 0xffff)
-            if mem1-2 == mem2:
-                s_mem = '' if not matchA.group(5) else matchA.group(5)
-                yx = ((y << 16) | (x & 0xffff)) & 0xffffffff
-                optimized_lines = [
-                    f'{matchA.group(1)}move.l{matchA.group(2)}#{yx},{mem2}{s_mem}'
-                ]
-                return (optimized_lines, 2)
 
     # Move byte constants into consecutive memory calculated from effective address.
     move_constant_byte_to_mem_ea_pattern = r'^(\s*)move\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)?\((%a[0-7]|%sp)\)\s*(?:;.*)?$'
@@ -13461,7 +13484,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             # disp1 must be an even number
             if (disp1 % 2 == 0) and disp1+1 == disp2 and aN == matchB.group(5):
                 # This optimization won't work if inside a sound related function
-                # since we can only send bytes to the Z80 ports
+                # since we can only send bytes to the Z80 or Joy ports
                 if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                     xy = ((x << 8) | (y & 0xff)) & 0xffff
                     disp1_str = '' if disp1 == 0 else str(disp1)
@@ -13476,9 +13499,9 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             # move.b   #y,disp2(aN)
             # yx = (y << 8) | (x & 0xff)
             # disp2 must be an even number
-            if (disp2 % 2 == 0) and disp1-1 == disp2 and aN == matchB.group(5):
+            elif (disp2 % 2 == 0) and disp1-1 == disp2 and aN == matchB.group(5):
                 # This optimization won't work if inside a sound related function
-                # since we can only send bytes to the Z80 ports
+                # since we can only send bytes to the Z80 or Joy ports
                 if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                     yx = ((y << 8) | (x & 0xff)) & 0xffff
                     disp2_str = '' if disp2 == 0 else str(disp2)
@@ -13512,7 +13535,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 # +P must be an even number
                 if symbolName_1_op + 1 == symbolName_2_op and symbolName_1_op % 2 == 0:
                     # This optimization won't work if inside a sound related function
-                    # since we can only send bytes to the Z80 ports
+                    # since we can only send bytes to the Z80 or Joy ports
                     if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                         xy = ((x << 8) | (y & 0xff)) & 0xffff
                         optimized_lines = [
@@ -13526,9 +13549,9 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 # move.b   #y,symbolName+Q
                 # yx = (y << 8) | (x & 0xff)
                 # +Q must be an even number
-                if symbolName_1_op - 1 == symbolName_2_op and symbolName_1_op % 2 == 0:
+                elif symbolName_1_op - 1 == symbolName_2_op and symbolName_1_op % 2 == 0:
                     # This optimization won't work if inside a sound related function
-                    # since we can only send bytes to the Z80 ports
+                    # since we can only send bytes to the Z80 or Joy ports
                     if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                         yx = ((y << 8) | (x & 0xff)) & 0xffff
                         optimized_lines = [
@@ -13566,7 +13589,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             # move.w   #x,disp1(aN)   ->   move.l  #yx,disp2(aN)     ; Saves 8 cycles.
             # move.w   #y,disp2(aN)
             # yx = (y << 16) | (x & 0xffff)
-            if disp1-2 == disp2 and aN == matchB.group(5):
+            elif disp1-2 == disp2 and aN == matchB.group(5):
                 yx = ((y << 16) | (x & 0xffff)) & 0xffffffff
                 disp2_str = '' if disp2 == 0 else str(disp2)
                 optimized_lines = [
@@ -13608,7 +13631,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 # move.w   #x,symbolName+P   ->   move.l  #yx,symbolName+Q     ; Saves 8 cycles.
                 # move.w   #y,symbolName+Q
                 # yx = (y << 16) | (x & 0xffff)
-                if symbolName_1_op - 2 == symbolName_2_op:
+                elif symbolName_1_op - 2 == symbolName_2_op:
                     yx = ((y << 16) | (x & 0xffff)) & 0xffffffff
                     optimized_lines = [
                         f'{matchA.group(1)}move.l{matchA.group(2)}#{yx},{symbolName_2}{op_2_str}'
@@ -13855,6 +13878,148 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     ]
                     return (optimized_lines, 2)
 
+    # Clear higher byte of lower word with 0xFF (255).
+    # move.w  <ea>,dN    ->   moveq   #0,dN       ; Saves 4 cycles. Top bits of dN different.
+    # and.w   #255,dN         move.b  <ea>,dN
+    # Only if dN is then used with .w or .b accessor before is overwritten/cleared.
+    matchA = move_ea_into_dN_pattern.match(line_A)
+    if matchA and matchA.group(2) == 'w':
+        dN = matchA.group(10)
+        matchB = re_match(r'^\s*(and|andi)\.w\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
+        if matchB and dN == matchB.group(3):
+            mask = parseConstantUnsigned(matchB.group(2))
+            if mask == 0xFF:
+                ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+                # aN and SP are not valid sources for 'and' instruction
+                if not ea.startswith(("%a","%sp")):
+                    # NOTE: We have to adjust <ea> by +1 byte if <ea> uses a displacement, symbolName or mem address access
+                    ea_adjusted = ''
+                    # dN
+                    if match_ea := re_match(r'^%d[0-7]$', ea):
+                        ea_adjusted = ea
+                    # (aN/sp)
+                    # -(aN/sp) and (aN/sp)+ can't be handled because we'd need access the lower byte after dec/inc the pointer by 2 bytes which is not possible
+                    elif match_ea := re_match(r'^\(%a[0-7]|%sp\)$', ea):
+                        ea_adjusted = "1" + ea
+                    # label or symbol[.s] or #symbol[.s]
+                    # imm[.s] or #imm[.s]
+                    elif matchA.group(5) or matchA.group(6):
+                        ea_adjusted = ea + "+1"
+                    # (aN/SP/PC,xN.s)
+                    elif matchA.group(7):
+                        ea_adjusted = "1" + ea
+                    # label_or_disp[+-N](aN/SP/PC)
+                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                        label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
+                        label_or_disp_updated = label_or_disp
+                        if isValue(label_or_disp):
+                            disp = parseConstantSigned(label_or_disp, 16)
+                            label_or_disp_updated = str(disp + 1)
+                        else:
+                            label_or_disp_updated += "1"
+                        ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
+                    # label_or_disp[+-N](aN/SP/PC,xN.s)
+                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                        label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
+                        label_or_disp_updated = label_or_disp
+                        if isValue(label_or_disp):
+                            disp = parseConstantSigned(label_or_disp, 8)
+                            label_or_disp_updated = str(disp + 1)
+                        else:
+                            label_or_disp_updated += "1"
+                        aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
+                        ea_adjusted = label_or_disp_updated + "(" + aN_with_xN_s + ")"
+
+                    # Check on final adjusted <ea>
+                    if ea_adjusted and is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
+                        optimized_lines = [
+                            f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}',
+                            f'{matchA.group(1)}move.b{matchA.group(3)}{ea_adjusted},{dN}'
+                        ]
+                        return (optimized_lines, 2)
+
+    # Redundant clear of size s when consecutively writting a value in same size s.
+    # This looks like a gcc wrong implementation from its m68k backend.
+	# clr.s   dN         ->    move.s  <ea>,dN         ; Saves 4 cycles
+	# move.s  <ea>,dN
+    matchA = re_match(r'^\s*clr\.([bwl])\s+(%d[0-7])', line_A)
+    if matchA:
+        s = matchA.group(1)
+        dN = matchA.group(2)
+        # (.+?) is non-greedy capture everything, and the final $ forces to also match the ,\s*%dN
+        matchB = re_match(r'^\s*move\.([bwl])\s+(.+?),\s*(%d[0-7])\s*(?:;.*)?$', line_B)
+        if matchB and s == matchB.group(1) and dN == matchB.group(3):
+            optimized_lines = [line_B]
+            return (optimized_lines, 2)
+
+    # Clean register dN before moving a word into dN.
+    # This pattern appears when dN is later used in an indirection (aN,dN.w).
+    # but not when used in arithmetic or assignment for aN reg: add.l/sub.l/move.l dN,aN
+    # moveq   #0,dN      ->    move.s  <ea>,dN         ; Saves 4 cycles.
+    # move.s  <ea>,dN
+    matchA = re_match(r'^\s*(moveq|move)(\.l)?\s+#0,\s*(%d[0-7])', line_A)
+    if matchA:
+        dN = matchA.group(3)
+        # (.+?) is non-greedy capture everything, and the final $ forces to also match the ,\s*%dN
+        matchB = re_match(r'^\s*move\.([bwl])\s+(.+?),\s*(%d[0-7])\s*(?:;.*)?$', line_B)
+        if matchB and dN == matchB.group(3):
+            s_B = matchB.group(1)
+            # If target move size is .l -> ensure dN is not used anymore before is overwritten or cleared
+            if s_B == 'l':
+                if not is_reg_used_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2):
+                    optimized_lines = [line_B]
+                    return (optimized_lines, 2)
+            # Target move size is either .w or .b -> ensure dN is used always as either word or byte but not both
+            else:
+                only_used_as_target_size_ok = False
+                if s_B == 'w':
+                    # dN used as word, or not used at all
+                    only_used_as_target_size_ok = is_reg_used_as_word_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES)
+                elif s_B == 'b':
+                    # dN used as byte, or not used at all
+                    only_used_as_target_size_ok = is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES)
+                if only_used_as_target_size_ok:
+                    optimized_lines = [line_B]
+                    return (optimized_lines, 2)
+
+    if USE_AGGRESSIVE_COMPACT_ZERO_AND_WORD_INTO_LONG_TO_PUSH_INTO_STACK:
+
+        # Push zero and other word as a long word into the stack.
+        # Here we make a leap of faith assuming high word of xN is already 0.
+        # move.w  xN,-(sp)     ->    move.l  xN,-(sp)      ; Saves 8 cycles.
+        # move.w  #0,-(sp)
+        # TODO: ensure xN is already 0 in the higher word.
+        # This pattern only applied if USE_AGGRESSIVE_COMPACT_ZERO_AND_WORD_INTO_LONG_TO_PUSH_INTO_STACK is on.
+        matchA = re_match(r'^(\s*)move\.w(\s+)(%[ad][0-7]),\s*-\(%sp\)', line_A)
+        if matchA:
+            xN = matchA.group(3)
+            matchB = move_w_0_to_stack_by_pushing_pattern.match(line_B)
+            if matchB:
+                optimized_lines = [
+                    f'{matchA.group(1)}move.l{matchA.group(2)}{xN},-(%sp)'
+                ]
+                return (optimized_lines, 2)
+
+    else:
+
+        # Push zero and other word as a long word into the stack.
+        # NOTE: In this case we search for a reg that is already 0.
+        # move.w  xN,-(sp)     ->    move.w  xN,-(sp)      ; Saves 4 cycles.
+        # move.w  #0,-(sp)           move.w  xM,-(sp)
+        matchA = re_match(r'^(\s*)move\.w(\s+)(%[ad][0-7]),\s*-\(%sp\)', line_A)
+        if matchA:
+            xN = matchA.group(3)
+            matchB = move_w_0_to_stack_by_pushing_pattern.match(line_B)
+            if matchB:
+                zeroed_regs = find_regs_holding_zero(i_line, lines, modified_lines, 0)
+                if len(zeroed_regs) > 0:
+                    xM = zeroed_regs[0]
+                    optimized_lines = [
+                        f'{matchA.group(1)}move.w{matchA.group(2)}{xN},-(%sp)',
+                        f'{matchA.group(1)}move.w{matchA.group(2)}{xM},-(%sp)'
+                    ]
+                    return (optimized_lines, 2)
+
     # Clearing consecutive memory from same symbolName.
     matchA = clr_symbol_pattern.match(line_A)
     if matchA:
@@ -13879,7 +14044,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 if sA == 'b' and sB == 'b':
                     if symbolName_1_op + 1 == symbolName_2_op and symbolName_1_op % 2 == 0:
                         # This optimization won't work if inside a sound related function
-                        # since we can only send bytes to the Z80 ports
+                        # since we can only send bytes to the Z80 or Joy ports
                         if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                             optimized_lines = [
                                 f'{matchA.group(1)}clr.w{matchA.group(3)}{symbolName_1}{op_1_str}'
@@ -13894,7 +14059,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 if sA == 'b' and sB == 'b':
                     if symbolName_1_op - 1 == symbolName_2_op and symbolName_2_op % 2 == 0:
                         # This optimization won't work if inside a sound related function
-                        # since we can only send bytes to the Z80 ports
+                        # since we can only send bytes to the Z80 or Joy ports
                         if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                             optimized_lines = [
                                 f'{matchA.group(1)}clr.w{matchA.group(3)}{symbolName_2}{op_2_str}'
@@ -14119,7 +14284,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             if sA == 'b' and sB == 'b':
                 if mem1+1 == mem2 and mem1 % 2 == 0:
                     # This optimization won't work if inside a sound related function
-                    # since we can only send bytes to the Z80 ports
+                    # since we can only send bytes to the Z80 or Joy ports
                     if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                         s_mem = '' if not matchA.group(5) else matchA.group(5)
                         optimized_lines = [
@@ -14135,7 +14300,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             if sA == 'b' and sB == 'b':
                 if mem1-1 == mem2 and mem2 % 2 == 0:
                     # This optimization won't work if inside a sound related function
-                    # since we can only send bytes to the Z80 ports
+                    # since we can only send bytes to the Z80 or Joy ports
                     if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                         s_mem = '' if not matchB.group(5) else matchB.group(5)
                         optimized_lines = [
@@ -14361,7 +14526,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 aN = matchA.group(5)
                 if disp1+1 == disp2 and disp1 % 2 == 0 and aN == matchB.group(5):
                     # This optimization won't work if inside a sound related function
-                    # since we can only send bytes to the Z80 ports
+                    # since we can only send bytes to the Z80 or Joy ports
                     if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                         disp1_str = '' if disp1 == 0 else str(disp1)
                         optimized_lines = [
@@ -14380,7 +14545,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 aN = matchA.group(5)
                 if disp1-1 == disp2 and disp2 % 2 == 0 and aN == matchB.group(5):
                     # This optimization won't work if inside a sound related function
-                    # since we can only send bytes to the Z80 ports
+                    # since we can only send bytes to the Z80 or Joy ports
                     if not in_a_SGDK_sound_or_joy_related_routine(modified_lines):
                         disp2_str = '' if disp2 == 0 else str(disp2)
                         optimized_lines = [
@@ -14415,148 +14580,6 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     disp2_str = '' if disp2 == 0 else str(disp2)
                     optimized_lines = [
                         f'{matchA.group(1)}clr.l{matchA.group(3)}{disp2_str}({aN})'
-                    ]
-                    return (optimized_lines, 2)
-
-    # Clear higher byte of lower word with 0xFF (255).
-    # move.w  <ea>,dN    ->   moveq   #0,dN       ; Saves 4 cycles. Top bits of dN different.
-    # and.w   #255,dN         move.b  <ea>,dN
-    # Only if dN is then used with .w or .b accessor before is overwritten/cleared.
-    matchA = move_ea_into_dN_pattern.match(line_A)
-    if matchA and matchA.group(2) == 'w':
-        dN = matchA.group(10)
-        matchB = re_match(r'^\s*(and|andi)\.w\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
-        if matchB and dN == matchB.group(3):
-            mask = parseConstantUnsigned(matchB.group(2))
-            if mask == 0xFF:
-                ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
-                # aN and SP are not valid sources for 'and' instruction
-                if not ea.startswith(("%a","%sp")):
-                    # NOTE: We have to adjust <ea> by +1 byte if <ea> uses a displacement, symbolName or mem address access
-                    ea_adjusted = ''
-                    # dN
-                    if match_ea := re_match(r'^%d[0-7]$', ea):
-                        ea_adjusted = ea
-                    # (aN/sp)
-                    # -(aN/sp) and (aN/sp)+ can't be handled because we'd need access the lower byte after dec/inc the pointer by 2 bytes which is not possible
-                    elif match_ea := re_match(r'^\(%a[0-7]|%sp\)$', ea):
-                        ea_adjusted = "1" + ea
-                    # label or symbol[.s] or #symbol[.s]
-                    # imm[.s] or #imm[.s]
-                    elif matchA.group(5) or matchA.group(6):
-                        ea_adjusted = ea + "+1"
-                    # (aN/SP/PC,xN.s)
-                    elif matchA.group(7):
-                        ea_adjusted = "1" + ea
-                    # label_or_disp[+-N](aN/SP/PC)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
-                        label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
-                        label_or_disp_updated = label_or_disp
-                        if isValue(label_or_disp):
-                            disp = parseConstantSigned(label_or_disp, 16)
-                            label_or_disp_updated = str(disp + 1)
-                        else:
-                            label_or_disp_updated += "1"
-                        ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
-                    # label_or_disp[+-N](aN/SP/PC,xN.s)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
-                        label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
-                        label_or_disp_updated = label_or_disp
-                        if isValue(label_or_disp):
-                            disp = parseConstantSigned(label_or_disp, 8)
-                            label_or_disp_updated = str(disp + 1)
-                        else:
-                            label_or_disp_updated += "1"
-                        aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
-                        ea_adjusted = label_or_disp_updated + "(" + aN_with_xN_s + ")"
-
-                    # Check on final adjusted <ea>
-                    if ea_adjusted and is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
-                        optimized_lines = [
-                            f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}',
-                            f'{matchA.group(1)}move.b{matchA.group(3)}{ea_adjusted},{dN}'
-                        ]
-                        return (optimized_lines, 2)
-
-    # Redundant clear of size s when consecutively writting a value in same size s.
-    # This looks like a gcc wrong implementation from its m68k backend.
-	# clr.s   dN         ->    move.s  <ea>,dN         ; Saves 4 cycles
-	# move.s  <ea>,dN
-    matchA = re_match(r'^\s*clr\.([bwl])\s+(%d[0-7])', line_A)
-    if matchA:
-        s = matchA.group(1)
-        dN = matchA.group(2)
-        # (.+?) is non-greedy capture everything, and the final $ forces to also match the ,\s*%dN
-        matchB = re_match(r'^\s*move\.([bwl])\s+(.+?),\s*(%d[0-7])\s*(?:;.*)?$', line_B)
-        if matchB and s == matchB.group(1) and dN == matchB.group(3):
-            optimized_lines = [line_B]
-            return (optimized_lines, 2)
-
-    # Clean register dN before moving a word into dN.
-    # This pattern appears when dN is later used in an indirection (aN,dN.w).
-    # but not when used in arithmetic or assignment for aN reg: add.l/sub.l/move.l dN,aN
-    # moveq   #0,dN      ->    move.s  <ea>,dN         ; Saves 4 cycles.
-    # move.s  <ea>,dN
-    matchA = re_match(r'^\s*(moveq|move)(\.l)?\s+#0,\s*(%d[0-7])', line_A)
-    if matchA:
-        dN = matchA.group(3)
-        # (.+?) is non-greedy capture everything, and the final $ forces to also match the ,\s*%dN
-        matchB = re_match(r'^\s*move\.([bwl])\s+(.+?),\s*(%d[0-7])\s*(?:;.*)?$', line_B)
-        if matchB and dN == matchB.group(3):
-            s_B = matchB.group(1)
-            # If target move size is .l -> ensure dN is not used anymore before is overwritten or cleared
-            if s_B == 'l':
-                if not is_reg_used_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2):
-                    optimized_lines = [line_B]
-                    return (optimized_lines, 2)
-            # Target move size is either .w or .b -> ensure dN is used always as either word or byte but not both
-            else:
-                only_used_as_target_size_ok = False
-                if s_B == 'w':
-                    # dN used as word, or not used at all
-                    only_used_as_target_size_ok = is_reg_used_as_word_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES)
-                elif s_B == 'b':
-                    # dN used as byte, or not used at all
-                    only_used_as_target_size_ok = is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES)
-                if only_used_as_target_size_ok:
-                    optimized_lines = [line_B]
-                    return (optimized_lines, 2)
-
-    if USE_AGGRESSIVE_COMPACT_ZERO_AND_WORD_INTO_LONG_TO_PUSH_INTO_STACK:
-
-        # Push zero and other word as a long word into the stack.
-        # Here we make a leap of faith assuming high word of xN is already 0.
-        # move.w  xN,-(sp)     ->    move.l  xN,-(sp)      ; Saves 8 cycles.
-        # move.w  #0,-(sp)
-        # TODO: ensure xN is already 0 in the higher word.
-        # This pattern only applied if USE_AGGRESSIVE_COMPACT_ZERO_AND_WORD_INTO_LONG_TO_PUSH_INTO_STACK is on.
-        matchA = re_match(r'^(\s*)move\.w(\s+)(%[ad][0-7]),\s*-\(%sp\)', line_A)
-        if matchA:
-            xN = matchA.group(3)
-            matchB = move_w_0_to_stack_by_pushing_pattern.match(line_B)
-            if matchB:
-                optimized_lines = [
-                    f'{matchA.group(1)}move.l{matchA.group(2)}{xN},-(%sp)'
-                ]
-                return (optimized_lines, 2)
-
-    else:
-
-        # Push zero and other word as a long word into the stack.
-        # NOTE: In this case we search for a reg that is already 0.
-        # move.w  xN,-(sp)     ->    move.w  xN,-(sp)      ; Saves 4 cycles.
-        # move.w  #0,-(sp)           move.w  xM,-(sp)
-        matchA = re_match(r'^(\s*)move\.w(\s+)(%[ad][0-7]),\s*-\(%sp\)', line_A)
-        if matchA:
-            xN = matchA.group(3)
-            matchB = move_w_0_to_stack_by_pushing_pattern.match(line_B)
-            if matchB:
-                zeroed_regs = find_regs_holding_zero(i_line, lines, modified_lines, 0)
-                if len(zeroed_regs) > 0:
-                    xM = zeroed_regs[0]
-                    optimized_lines = [
-                        f'{matchA.group(1)}move.w{matchA.group(2)}{xN},-(%sp)',
-                        f'{matchA.group(1)}move.w{matchA.group(2)}{xM},-(%sp)'
                     ]
                     return (optimized_lines, 2)
 
@@ -14860,8 +14883,8 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             if val == 1:
 
                 # Variable position shift left sequence from a reg.
-                # move[q].s  #1,dM       ->    move[q].s  #0,dM           ; Saves 2*N cycles. Where N = dN.
-                # lsl.s      dN,dM             bset       dN,dM
+                # move[q].s  #1,dM    ->    move[q].s  #0,dM        ; Saves 2*N cycles. Where N = dN.
+                # lsl.s      dN,dM          bset       dN,dM
                 matchB = re_match(r'^\s*lsl\.[bwl]\s+(%d[0-7]),\s*(%d[0-7])', line_B)
                 if matchB and dM != matchB.group(1) and dM == matchB.group(2):
                     dN = matchB.group(1)
@@ -14879,7 +14902,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     return (optimized_lines, 2)
 
                 # Variable position shift left sequence from an immediate.
-                # move[q].s  #1,dM       ->    move[q].s  #pow,dM         ; Saves 6 + 2*N cycles. Where N = imm.
+                # move[q].s  #1,dM    ->    move[q].s  #pow,dM      ; Saves 6 + 2*N cycles. Where N = imm.
                 # lsl.s      #imm,dM
                 # Where pow = 2^imm. If pow < 128 use move[q].s else move.l.
                 matchB = re_match(r'^\s*lsl\.[bwl]\s+#(\d+),\s*(%d[0-7])', line_B)
@@ -15956,7 +15979,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # or.l   #val,dN    ->    or.w   #val,dN         ; Saves 8 cycles.
     # or
     # eor.l  #val,dN    ->    eor.w  #val,dN         ; Saves 8 cycles.
-    match = re_match(r'^(\s*)(or|ori|eor|eori)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)(ori?|eori?)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
         val = parseConstantUnsigned(match.group(4))
         if (val & 0xFFFF0000) == 0:
@@ -15966,39 +15989,33 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
             return ([optimized_line], True)
 
     # Where val = 2^b (only 1 bit set and is at position b)
-    # or.s   #val,dN    ->    bset.[bwl]  #b,dN      ; Saves [4,12] cycles.
-    match = re_match(r'^(\s*)(or|ori)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    # or.l   #val,dN    ->    bset   #b,dN           ; Saves 4 cycles.
+    match = re_match(r'^(\s*)ori?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        s = match.group(3)
-        val = parseConstantUnsigned(match.group(5))
-        dN = match.group(6)
+        val = parseConstantUnsigned(match.group(3))
+        dN = match.group(4)
         bit_to_set = find_bset_bit(val)
         if bit_to_set is not None:
-            s_bset = 'l'
-            if bit_to_set < 8:
-                s_bset = 'b'
-            # If s_bset is bigger than s then skip from optimize
-            if not (s_bset == 'l' and (s == 'w' or s == 'b')):
-                optimized_line = f'{match.group(1)}bset.{s_bset}{match.group(4)}#{bit_to_set},{dN}'
-                return ([optimized_line], True)
+            optimized_line = f'{match.group(1)}bset{match.group(2)}#{bit_to_set},{dN}'
+            return ([optimized_line], True)
 
     # If val = 0x80 (128)
-    # or.b    #0x80,dN   ->   tas   dN          ; Saves 4 cycles. Status flags wrong.
-    match = re_match(r'^(\s*)(or|ori)\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    # or.b   #0x80,dN   ->    tas   dN               ; Saves 4 cycles. Status flags wrong.
+    match = re_match(r'^(\s*)ori?\.b(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        val = parseConstantUnsigned(match.group(4))
+        val = parseConstantUnsigned(match.group(3))
         if val == 128:
-            dN = match.group(5)
-            optimized_line = f'{match.group(1)}tas{match.group(3)}{dN}'
+            dN = match.group(4)
+            optimized_line = f'{match.group(1)}tas{match.group(2)}{dN}'
             return ([optimized_line], True)
 
     # eor.s  #-1,<ea>   ->    not.s   <ea>           ; Saves 4 cycles.
     # Consider 0xFF, 0xFFFF, and 0xFFFFFFFF as equivalences to -1.
-    match = re_match(r'^(\s*)(eor|eori)\.([bwl])(\s+)#(-1|0[xX](?:[fF]{2}|[fF]{4}|[fF]{8}))(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
+    match = re_match(r'^(\s*)eori?\.([bwl])(\s+)#(-1|0[xX](?:[fF]{2}|[fF]{4}|[fF]{8}))(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
     if match:
-        s = match.group(3)
-        ea = match.group(6)
-        optimized_line = f'{match.group(1)}not.{s}{match.group(4)}{ea}'
+        s = match.group(2)
+        ea = match.group(5)
+        optimized_line = f'{match.group(1)}not.{s}{match.group(3)}{ea}'
         return ([optimized_line], True)
 
     # Where -128 <= val <= 127.
@@ -16008,7 +16025,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # eor.l  #val,<ea>   ->   moveq  #val,dM         ; Saves 4 cycles.
     #                         eor.l  dM,<ea>
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(or|ori|eor|eori)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
+    match = re_match(r'^(\s*)(ori?|eori?)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
     if match:
         instr = match.group(2)
         if instr.endswith('i'):
@@ -16539,7 +16556,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
     # If 0 <= val <= 15
     # bset[.bl]  #val,dN   ->    or.w  #m,dN       ; Saves 4 cycles. Status flags wrong.
-    # m = 2^val
+    # Where m = 2^val
     match = re_match(r'^(\s*)bset(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
         val = parseConstantUnsigned(match.group(4))
@@ -16551,7 +16568,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
     # If 0 <= val <= 15
     # bclr[.bl]  #val,dN   ->    andi.w #m,dN      ; Saves 6 cycles. Status flags wrong.
-    # m = 65535-(2^val)
+    # Where m = 65535-(2^val)
     match = re_match(r'^(\s*)bclr(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
         val = parseConstantUnsigned(match.group(4))
@@ -16563,7 +16580,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
     # If 0 <= val <= 15
     # bchg[.bl]  #val,dN   ->    eor.w #m,dN       ; Saves 6 cycles. Status flags wrong.
-    # m = 65535-(2^val)
+    # Where m = 65535-(2^val)
     match = re_match(r'^(\s*)bchg(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
         val = parseConstantUnsigned(match.group(4))
@@ -19244,7 +19261,7 @@ def optimize_file(input_filename: str, output_filename: str, symbols_opt_filenam
     global PRINT_OPTIMIZATION_LOG
     global THIS_INVOKE_ID
 
-    THIS_INVOKE_ID = str(os.getpid() % 100)
+    THIS_INVOKE_ID = str(os.getpid() % 100).zfill(2)
 
     print(f'[OPT_LOG {THIS_INVOKE_ID}] Optimizing {input_filename}')
 

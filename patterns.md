@@ -146,12 +146,12 @@ eor.l  #val,dN    ->    eor.w  #val,dN         ; Saves 8 cycles.
 
 ```asm
 Where val = 2^b (only 1 bit set and is at position b)
-or.s   #val,dN    ->    bset.[bwl]  #b,dN      ; Saves [4,12] cycles.
+or.l   #val,dN    ->    bset   #b,dN           ; Saves 4 cycles.
 ```
 
 ```asm
 If val = 0x80 (128)
-or.b    #0x80,dN   ->   tas   dN          ; Saves 4 cycles. Status flags wrong.
+or.b   #0x80,dN   ->    tas   dN               ; Saves 4 cycles. Status flags wrong.
 ```
 
 ```asm
@@ -383,19 +383,19 @@ bset[.bl]  #7,dN     ->    tas   dN          ; Saves 8 cycles. Status flags wron
 ```asm
 If 0 <= val <= 15
 bset[.bl]  #val,dN   ->    or.w  #m,dN       ; Saves 4 cycles. Status flags wrong.
-m = 2^val
+Where m = 2^val
 ```
 
 ```asm
 If 0 <= val <= 15
 bclr[.bl]  #val,dN   ->    andi.w #m,dN      ; Saves 6 cycles. Status flags wrong.
-m = 65535-(2^val)
+Where m = 65535-(2^val)
 ```
 
 ```asm
 If 0 <= val <= 15
 bchg[.bl]  #val,dN   ->    eor.w #m,dN       ; Saves 6 cycles. Status flags wrong.
-m = 65535-(2^val)
+Where m = 65535-(2^val)
 ```
 
 ```asm
@@ -1165,10 +1165,20 @@ aQ can be aN.
 ```
 
 ```asm
-Move two word constants into memory indirection with post-increment or pre-decrement.
-move.w   #x,[-](aN)[+]   ->    move.l  #xy,[-](aN)[+]      ; Saves 4 cycles.
+NOTE: this pattern can not be used due to uncertainty of aN holding an even address.
+Move byte constants into memory indirection with post-increment or pre-decrement.
+move.b   #x,[-](aN)[+]    ->    move.w  #xy/yx,[-](aN)[+]      ; Saves 4 cycles.
+move.b   #y,[-](aN)[+]
+If post-increment: xy = (x << 8) | (y & 0xff)
+If pre-decrement: yx = (y << 8) | (x & 0xff)
+```
+
+```asm
+Move word constants into memory indirection with post-increment or pre-decrement.
+move.w   #x,[-](aN)[+]    ->    move.l  #xy/yx,[-](aN)[+]      ; Saves 4 cycles.
 move.w   #y,[-](aN)[+]
-xy = (x << 16) | (y & 0xffff)
+If post-increment: xy = (x << 16) | (y & 0xffff)
+If pre-decrement: yx = (y << 16) | (x & 0xffff)
 ```
 
 ```asm
@@ -1350,6 +1360,44 @@ Ensure dN is not used before is overwritten or cleared.
 ```
 
 ```asm
+Clear higher byte of lower word with 0xFF (255).
+move.w  <ea>,dN    ->   moveq   #0,dN       ; Saves 4 cycles. Top bits of dN different.
+and.w   #255,dN         move.b  <ea>,dN
+Only if dN is then used with .w or .b accessor before is overwritten/cleared.
+```
+
+```asm
+Redundant clear of size s when consecutively writting a value in same size s.
+This looks like a gcc wrong implementation from its m68k backend.
+clr.s   dN         ->    move.s  <ea>,dN         ; Saves 4 cycles
+move.s  <ea>,dN
+```
+
+```asm
+Clean register dN before moving a word into dN.
+This pattern appears when dN is later used in an indirection (aN,dN.w).
+but not when used in arithmetic or assignment for aN reg: add.l/sub.l/move.l dN,aN
+moveq   #0,dN      ->    move.s  <ea>,dN         ; Saves 4 cycles.
+move.s  <ea>,dN
+```
+
+```asm
+Push zero and other word as a long word into the stack.
+Here we make a leap of faith assuming high word of xN is already 0.
+move.w  xN,-(sp)     ->    move.l  xN,-(sp)      ; Saves 8 cycles.
+move.w  #0,-(sp)
+TODO: ensure xN is already 0 in the higher word.
+This pattern only applied if USE_AGGRESSIVE_COMPACT_ZERO_AND_WORD_INTO_LONG_TO_PUSH_INTO_STACK is on.
+```
+
+```asm
+Push zero and other word as a long word into the stack.
+NOTE: In this case we search for a reg that is already 0.
+move.w  xN,-(sp)     ->    move.w  xN,-(sp)      ; Saves 4 cycles.
+move.w  #0,-(sp)           move.w  xM,-(sp)
+```
+
+```asm
 Clearing consecutive memory from same symbolName.
 If clearing symbolName and symbolName+1.
 clr.b   symbolName       ->    clr.w   symbolName      ; Saves 20 cycles.
@@ -1482,44 +1530,6 @@ clr.w   disp2(aN)
 ```
 
 ```asm
-Clear higher byte of lower word with 0xFF (255).
-move.w  <ea>,dN    ->   moveq   #0,dN       ; Saves 4 cycles. Top bits of dN different.
-and.w   #255,dN         move.b  <ea>,dN
-Only if dN is then used with .w or .b accessor before is overwritten/cleared.
-```
-
-```asm
-Redundant clear of size s when consecutively writting a value in same size s.
-This looks like a gcc wrong implementation from its m68k backend.
-clr.s   dN         ->    move.s  <ea>,dN         ; Saves 4 cycles
-move.s  <ea>,dN
-```
-
-```asm
-Clean register dN before moving a word into dN.
-This pattern appears when dN is later used in an indirection (aN,dN.w).
-but not when used in arithmetic or assignment for aN reg: add.l/sub.l/move.l dN,aN
-moveq   #0,dN      ->    move.s  <ea>,dN         ; Saves 4 cycles.
-move.s  <ea>,dN
-```
-
-```asm
-Push zero and other word as a long word into the stack.
-Here we make a leap of faith assuming high word of xN is already 0.
-move.w  xN,-(sp)     ->    move.l  xN,-(sp)      ; Saves 8 cycles.
-move.w  #0,-(sp)
-TODO: ensure xN is already 0 in the higher word.
-This pattern only applied if USE_AGGRESSIVE_COMPACT_ZERO_AND_WORD_INTO_LONG_TO_PUSH_INTO_STACK is on.
-```
-
-```asm
-Push zero and other word as a long word into the stack.
-NOTE: In this case we search for a reg that is already 0.
-move.w  xN,-(sp)     ->    move.w  xN,-(sp)      ; Saves 4 cycles.
-move.w  #0,-(sp)           move.w  xM,-(sp)
-```
-
-```asm
 Clearing consecutively the stack by just offseting the sp.
 clr.w  -(sp)     ->    subq.l  #4,sp     ; Saves 20 cycles.
 clr.w  -(sp)
@@ -1613,12 +1623,12 @@ ror.l    dM,dN
 
 ```asm
 Variable position shift left sequence from a reg.
-move[q].s  #1,dM       ->    move[q].s  #0,dM           ; Saves 2*N cycles. Where N = dN.
-lsl.s      dN,dM             bset       dN,dM
+move[q].s  #1,dM    ->    move[q].s  #0,dM        ; Saves 2*N cycles. Where N = dN.
+lsl.s      dN,dM          bset       dN,dM
 ```
 
 ```asm
-move[q].s  #1,dM       ->    move[q].s  #pow,dM         ; Saves 6 + 2*N cycles. Where N = imm.
+move[q].s  #1,dM    ->    move[q].s  #pow,dM      ; Saves 6 + 2*N cycles. Where N = imm.
 lsl.s      #imm,dM
 Where pow = 2^imm. If pow < 128 use move[q].s else move.l.
 ```
