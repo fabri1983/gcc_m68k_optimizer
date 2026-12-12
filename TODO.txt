@@ -63,6 +63,23 @@ Tested on Blastem nightly build
 
 TODO
 ====
+Reg patterns that includes \-\+\* in case they need to evaluate the expression.
+If yes then use evaluate_instr_math_expression(str) which evaluates "value[.bwl] [+-* value[.bwl]]"
+    Reg exps using \-\+\*:
+        PEA_REGEX
+        PUSH_OTHER_INTO_STACK_REGEX
+        move_disp_aN_into_xN_pattern
+        btst_7th_ea_pattern
+        move_disp_aN_or_pc_into_aM_pattern
+        move_disp_aN_or_pc_dN_into_aM_pattern
+        lea_label_or_disp_aN_or_pc_into_aM_pattern
+        lea_label_or_disp_aN_or_pc_dN_into_aM_pattern
+        move_ea_into_dN_pattern
+        move_ea_into_symbol_pattern
+        instr_set_ea_into_dN_for_ccr_pattern
+        lea_move_symbol_or_mem_into_an_pattern
+        move_into_disp_sp_pattern
+        
 Revisit all patterns clr.s <ea>. Now they can use find_regs_holding_zero().
 
 Review add_regs_into_push_pop_if_not_scratch_or_in_interrupt().
@@ -121,13 +138,23 @@ Multiplication by a negative constant: see the comments in the optimize_mul_patt
 
 Multiline instructions
 ======================
-Check if the second lea is then optimized to lea -98+4(a0),a0
-[OPTIMIZED 81][ 24532] move.l #9830400,Sprites+254   ->   lea Sprites+254,%a0
-                       move.l #13893632,Sprites+258       move.l #9830400,(%a0)+
-                                                          move.l #13893632,(%a0)
-[OPTIMIZED 81][ 24552] move.l #14942208,Sprites+156  ->   lea Sprites+156,%a0
-                       move.l #19136512,Sprites+160       move.l #14942208,(%a0)+
-                                                          move.l #19136512,(%a0)
+When using CONDITIONAL_DBCC_FLOW_REGEX along with the control flow make sure dN is being tracked as used/modified/target.
+
+Review patterns: Writing multiple values from random memory or regs to sequential memory.
+It doesn't catch a0 as free after use (search for SV_001_SprDef):
+	lea Sprites+2260,%a0
+	move.b #1,(%a0)
+	move.w #1024,-(%a0)
+	clr.b Sprites+2295
+    >> The pattern should match from here <<
+	move.l #524288,Sprites+2336
+	move.l #19922944,Sprites+2324
+	move.b #1,Sprites+2272
+	move.l #2097152,Sprites+2332
+	pea 49152.w
+	suba.l %a0,%a0
+	move.l %a0,-(%sp)
+	move.l %a0,-(%sp)
 
 Do next for 3 lines.
 # Move from consecutive memory indirection to random memory indirection.

@@ -307,10 +307,10 @@ def isValue(s: str) -> bool:
     except ValueError:
         pass
 
-    if s.startswith(('0x','0X','$')):
+    if s.startswith(('0x','0X','$')) and len(s) > 2:
         return True
 
-    if s.startswith(('0b','0B','%')):
+    if s.startswith(('0b','0B','%')) and len(s) > 2:
         return True
 
     return False
@@ -319,13 +319,9 @@ def parseConstantUnsigned(s_value: str) -> int:
     """
     Convert a string constant to an integer.
     Handles decimal, hexadecimal (0x, $), and binary (0b, %).
-
-    Parameters:
-        s_value (str): The constant as a string.
-
     Returns:
-        int: Unsigned integer interpretation.
-             Otherwise Signed integer for decimal representation
+        For a literal int: Unsigned interpretation.
+        For an hexa or binary number: Unsigned interpretation.
     """
     if s_value.startswith(('0x','0X','$')):
         return int(s_value[2:], 16) & 0xFFFFFFFF
@@ -636,20 +632,21 @@ REG_AS_TARGET_SINGLE_OP_REGEX = re.compile(
     r'(%[ad][0-7])\b'                # Target register
 )
 # Conditional dbCC
+# dbcc|dbcs|dbeq|dbf|dbra|dbge|dbgt|dbhi|dbhs|dble|dblo|dbls|dblt|dbmi|dbne|dbpl|dbt|dbvc|dbvs|
+# djcc|djcs|djeq|djf|djra|djge|djgt|djhi|djhs|djle|djlo|djls|djlt|djmi|djne|djpl|djt|djvc|djvs
 CONDITIONAL_DBCC_FLOW_REGEX = re.compile(
-    r'^\s*('
-    r'dbcc|dbcs|dbeq|dbf|dbra|dbge|dbgt|dbhi|dbhs|dble|dblo|dbls|dblt|dbmi|dbne|dbpl|dbt|dbvc|dbvs|'
-    r'djcc|djcs|djeq|djf|djra|djge|djgt|djhi|djhs|djle|djlo|djls|djlt|djmi|djne|djpl|djt|djvc|djvs'
-    r')\s+'
-    r'(?:%d[0-7]),\s*'
+    r'^\s*'
+    r'd[bj](?:cc|cs|eq|f|ra|ge|gt|hi|hs|le|lo|ls|lt|mi|ne|pl|t|vc|vs)'
+    r'\s+(%d[0-7]),\s*'
     r'([0-9a-zA-Z_\.]+)(?:\.[bwl])?\s*(?:;.*)?$'
 )
 # Conditional instructions except those of the form dbCC
+# bcc|bcs|beq|bge|bgt|bhi|bhs|ble|blo|bls|blt|bmi|bne|bpl|bvc|bvs|
+# jcc|jcs|jeq|jge|jgt|jhi|jhs|jle|jlo|jls|jlt|jmi|jne|jpl|jvc|jvs
 CONDITIONAL_CONTROL_FLOW_REGEX = re.compile(
-    r'^\s*('
-    r'bcc|bcs|beq|bge|bgt|bhi|bhs|ble|blo|bls|blt|bmi|bne|bpl|bvc|bvs|'
-    r'jcc|jcs|jeq|jge|jgt|jhi|jhs|jle|jlo|jls|jlt|jmi|jne|jpl|jvc|jvs'
-    r')(?:\.[bsw])?\s+'
+    r'^\s*'
+    r'[bj](?:cc|cs|eq|ge|gt|hi|hs|le|lo|ls|lt|mi|ne|pl|vc|vs)'
+    r'(?:\.[bsw])?\s+'
     r'([0-9a-zA-Z_\.]+)(?:\.[bwl])?\s*(?:;.*)?$'
 )
 # Unconditional instructions. We only want to capture all the different dN/aN registers.
@@ -664,7 +661,7 @@ UNCONDITIONAL_CONTROL_FLOW_REGEX = re.compile(
     r')'
     r'\s*(?:;.*)?$'
 )
-# Use next pattern with .findall(). We only want to capture all the different dN/aN registers.
+# Use next pattern with .search() and then with .findall() to capture all the different dN/aN registers.
 REG_AS_SOURCE_OR_INDIRECT_USE_REGEX = re.compile(
     r'-?\((%a[0-7])\)\+?'            # Indirect decrement/increment addressing register as [-](aN)[+]
     r'|'
@@ -672,7 +669,7 @@ REG_AS_SOURCE_OR_INDIRECT_USE_REGEX = re.compile(
     r'|'
     r'\((%a[0-7]),(%[ad][0-7])(?:\.[bwl])?\)'  # Indirect addressing registers as (aN,xN[.s])
     r'|'
-    r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+]\d+)?)\((%[ad][0-7])\)'  # Addressing register as label_or_disp(xN)
+    r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+\*]\d+)?)\((%[ad][0-7])\)'  # Addressing register as label_or_disp(xN)
     r'|'
     r'\s+(%[ad][0-7]),'              # Source operand as "xN,<anything>"
 )
@@ -686,19 +683,19 @@ REG_OVERWRITTEN_OR_CLEARED_REGEX = re.compile(
         r'|'
         r'(?:\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # (aN/SP/PC,xN.s)
         r'|'
-        r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-N](aN/SP/PC,xN.s)
+        r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-*N](aN/SP/PC,xN.s)
         r'|'
-        r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-N](aN/SP/PC)
+        r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-*N](aN/SP/PC)
         r'|'
-        r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+]\d+)?)'  # label_or_disp[+-N]
-        # TODO: capturing everything before a comma might be dangerous if we didn't consider explicit matches before
+        r'(?:(?:-?[0-9a-zA-Z_\.]+)(?:\.[bwl])?(?:[\-\+\*]\d+)?)'  # label_or_disp[+-*N]
+        # TODO: capturing everything before a comma might be dangerous if we don't consider explicit matches before
         r'|'
         r'(?:[^,]+)'                 # Considers every other case by capturing everything before comma (greedy)
         r')'                         # End capturing group of alternatives
         r',\s*'                      # Comma and optional whitespace
     r'|'                             # OR
         # 1 operand instructions
-        r'(clr|scc|scs|seq|sf|sge|sgt|shi|shs|sle|slo|sls|slt|smi|sne|spl|st|svc|svs)(\.[bwl])?\s+'  # Clear or Set Conditionally instructions
+        r'(clr|scc|scs|seq|sf|sge|sgt|shi|shs|sle|slo|sls|slt|smi|sne|spl|st|svc|svs)(\.[bwl])?\s+'  # clr or sCC instructions
     r')'                             # End alternatives
     r'(%[ad][0-7])\b'                # Register being overwritten
 )
@@ -765,14 +762,14 @@ def collect_declared_functions(lines: list[str]):
 
             declared_functions_all_set.add(match.group(1))
 
-# pea symbol_or_mem[.wl][+-N][.bwl]
+# pea symbol_or_mem[.wl][+-*N][.bwl]
 PEA_REGEX = re.compile(
-    r'^\s*pea\s+(-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^\s*pea\s+(-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 
-# move.[wl] #symbol_or_mem[.wl][+-N][.bwl],-(sp)
+# move.[wl] #symbol_or_mem[.wl][+-*N][.bwl],-(sp)
 PUSH_OTHER_INTO_STACK_REGEX = re.compile(
-    r'^\s*move\.([wl])\s+#?(-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)'
+    r'^\s*move\.([wl])\s+#?(-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?,\s*-\(%sp\)'
 )
 
 # Labels: 1:, .L37:, _loc1:, abcABC:, xlt_all.0:
@@ -815,15 +812,22 @@ def convert_gcc_local_labels_into_unique_labels(lines: list[str]):
                     # If reaching the start of the routine then stop the analysis
                     if FUNCTION_DECLARATION_REGEX.match(this_line):
                         break
+
                     # If matching with another special local label then stop the analysis
                     if match := LABEL_REGEX.match(this_line):
                         if match.group(1) in number_labels:
                             break
-                    for regex in [CONDITIONAL_DBCC_FLOW_REGEX, CONDITIONAL_CONTROL_FLOW_REGEX, UNCONDITIONAL_CONTROL_FLOW_REGEX]:
-                        if match := regex.match(this_line):
-                            this_label = match.group(2)
-                            if this_label in forward_number_labels and this_label[0] == number_label:
-                                lines[k] = this_line.replace(this_label, new_label, 1)
+
+                    this_label = ''
+                    if match := CONDITIONAL_DBCC_FLOW_REGEX.match(this_line):
+                        this_label = match.group(2)
+                    elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(this_line):
+                        this_label = match.group(1)
+                    elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(this_line):
+                        this_label = match.group(2)
+                    
+                    if this_label and this_label in forward_number_labels and this_label[0] == number_label:
+                        lines[k] = this_line.replace(this_label, new_label, 1)
 
                 # Search forwards for any usage of label and replace it by new label
                 for k in range(i+1, min(i+search_limit_lines, len(lines))):  # forwards
@@ -831,15 +835,22 @@ def convert_gcc_local_labels_into_unique_labels(lines: list[str]):
                     # If reaching the end of the routine then stop the analysis
                     if FUNCTION_SIZE_CALCULATION_REGEX.match(this_line):
                         break
+
                     # If matching with another special local label then stop the analysis
                     if match := LABEL_REGEX.match(this_line):
                         if match.group(1) in number_labels:
                             break
-                    for regex in [CONDITIONAL_DBCC_FLOW_REGEX, CONDITIONAL_CONTROL_FLOW_REGEX, UNCONDITIONAL_CONTROL_FLOW_REGEX]:
-                        if match := regex.match(this_line):
-                            this_label = match.group(2)
-                            if this_label in backward_number_labels and this_label[0] == number_label:
-                                lines[k] = this_line.replace(this_label, new_label, 1)
+
+                    this_label = ''
+                    if match := CONDITIONAL_DBCC_FLOW_REGEX.match(this_line):
+                        this_label = match.group(2)
+                    elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(this_line):
+                        this_label = match.group(1)
+                    elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(this_line):
+                        this_label = match.group(2)
+
+                    if this_label and this_label in backward_number_labels and this_label[0] == number_label:
+                        lines[k] = this_line.replace(this_label, new_label, 1)
 
 class CommentLineFilter(Enum):
     NO_COMMENT_LINES_WITH_CONTROL_FLOW = "noctrlflow"
@@ -998,13 +1009,18 @@ def build_control_flow_map(i_line: int, lines: list[str], modified_lines: list[s
             break
 
         # Any branch instruction
-        for regex in [CONDITIONAL_DBCC_FLOW_REGEX, CONDITIONAL_CONTROL_FLOW_REGEX, UNCONDITIONAL_CONTROL_FLOW_REGEX]:
-            if match := regex.match(line):
-                label = match.group(2)
-                if label in control_flow_dict:
-                    control_obj = control_flow_dict[label]
-                    # Save the line position of the instruction that branches to that label
-                    control_obj.add_inverted_for_modified_lines(i)
+        label = ''
+        if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+            label = match.group(2)
+        elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+            label = match.group(1)
+        elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+            label = match.group(2)
+
+        if label and label in control_flow_dict:
+            control_obj = control_flow_dict[label]
+            # Save the line position of the instruction that branches to that label
+            control_obj.add_inverted_for_modified_lines(i)
 
     # Scan forwards in lines array
     rem_start = i_line
@@ -1017,13 +1033,18 @@ def build_control_flow_map(i_line: int, lines: list[str], modified_lines: list[s
             break
 
         # Any branch instruction
-        for regex in [CONDITIONAL_DBCC_FLOW_REGEX, CONDITIONAL_CONTROL_FLOW_REGEX, UNCONDITIONAL_CONTROL_FLOW_REGEX]:
-            if match := regex.match(line):
-                label = match.group(2)
-                if label in control_flow_dict:
-                    control_obj = control_flow_dict[label]
-                    # Save the line position of the instruction that branches to that label
-                    control_obj.add_inverted_for_lines(i)
+        label = ''
+        if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+            label = match.group(2)
+        elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+            label = match.group(1)
+        elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+            label = match.group(2)
+
+        if label and label in control_flow_dict:
+            control_obj = control_flow_dict[label]
+            # Save the line position of the instruction that branches to that label
+            control_obj.add_inverted_for_lines(i)
 
     return control_flow_dict
 
@@ -1097,7 +1118,9 @@ def cached_regs_used_as_source_or_indirect(line: str) -> tuple[str, ...]:
 
 @lru_cache(maxsize=1 << 16)
 def cached_reg_used_as_target(line: str) -> str:
-    m = REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)
+    if '%' not in line:
+        return ''
+    m = REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)
     return m.group(1) if m else ''
 
 @export_func
@@ -1178,7 +1201,6 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                     if reg_index not in exclude_indexes:
                         candidate_mask |= (1 << reg_index) & 0xFF  # Mark candidate as available
         # It's a source or indirect operand?
-        #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
         if regs_list := cached_regs_used_as_source_or_indirect(line):
             for reg_str in regs_list:
                 if reg_str.startswith(reg_type):
@@ -1186,10 +1208,9 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                     if reg_index not in exclude_indexes:
                         candidate_mask |= (1 << reg_index) & 0xFF  # Mark candidate as available
         # It's a target operand?
-        #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-        if reg_used := cached_reg_used_as_target(line):
-            if reg_used.startswith(reg_type):
-                reg_index = int(reg_used[2])  # Extract digit after '%x'
+        if reg_used_as_target := cached_reg_used_as_target(line):
+            if reg_used_as_target.startswith(reg_type):
+                reg_index = int(reg_used_as_target[2])  # Extract digit after '%x'
                 if reg_index not in exclude_indexes:
                     candidate_mask |= (1 << reg_index) & 0xFF  # Mark candidate as available
 
@@ -1283,9 +1304,13 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -1319,25 +1344,25 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
 
             # First check for overwrites/clears (if not used already)
             if match := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line):
-                instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matching with clr
+                instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matching with clr/sCC
                 instr_size = match.group(2)  # Might be None
                 src_complex = match.group(3)  # source operand for move/lea/sub/eor
-                instr_clr_or_sCC = match.group(4)
-                clr_or_sc_size = match.group(5)
+                instr_clr_scc = match.group(4)
+                instr_clr_scc_size = match.group(5)
                 dest = match.group(6)  # reg being overwritten or cleared
                 if dest.startswith(reg_type):
                     reg_index = int(dest[2])  # Extract digit after '%x'
                     # Check reg is not one of the excluded and not used earlier
                     if (reg_index not in exclude_indexes) and not (used_before_overwritten_or_cleared_mask & (1 << reg_index)):
-                        # if matching sub or eor
+                        # if matching sub/eor
                         if instr_overwritten and instr_overwritten.startswith(("sub","eor")):
-                            # sub or eor it self?
+                            # sub/eor it self?
                             if dest in src_complex:
                                 # Only consider when the reg is totally overwritten, not partially.
                                 if instr_size == ".l":
                                     overwritten_or_cleared_mask |= 1 << reg_index  # mark candidate as overwritten/cleared
                                     continue
-                        # if matching move or lea
+                        # if matching move/lea
                         elif instr_overwritten and instr_overwritten.startswith(("move","lea")):
                             # make sure destination reg is not being used in the indirection
                             if dest not in src_complex:
@@ -1345,11 +1370,11 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                                 if instr_size is None or instr_size == ".l" or (instr_size == ".w" and reg_type == "%a"):
                                     overwritten_or_cleared_mask |= 1 << reg_index  # mark candidate as overwritten/cleared
                                     continue
-                        # matching the clr or sCC instructions
-                        elif instr_clr_or_sCC:
+                        # matching the clr/sCC instructions
+                        elif instr_clr_scc:
                             # Only consider when the reg is totally overwritten, not partially.
                             # sCC size is optional and its default size is byte but we consider sCC as a complete overwrite.
-                            if clr_or_sc_size is None or clr_or_sc_size == ".l":
+                            if instr_clr_scc_size is None or instr_clr_scc_size == ".l":
                                 overwritten_or_cleared_mask |= 1 << reg_index  # mark candidate as overwritten/cleared
                                 continue
                         else:
@@ -1381,7 +1406,6 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                                 overwritten_or_cleared_mask |= 1 << reg_index
 
             # Then check for register usage (if not overwritten/cleared already)
-            #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
             if regs_list := cached_regs_used_as_source_or_indirect(line):
                 for reg_str in regs_list:
                     if reg_str.startswith(reg_type):
@@ -1392,10 +1416,9 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                             candidate_mask &= ~(1 << reg_index) & 0xFF  # Mark candidate as not available
 
             # Check for register usage as target (if not overwritten/cleared already)
-            #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-            if reg_used := cached_reg_used_as_target(line):
-                if reg_used.startswith(reg_type):
-                    reg_index = int(reg_used[2])  # Extract digit after '%x'
+            if reg_used_as_target := cached_reg_used_as_target(line):
+                if reg_used_as_target.startswith(reg_type):
+                    reg_index = int(reg_used_as_target[2])  # Extract digit after '%x'
                     # Check reg is not one of the excluded and if not already overwritten/cleared
                     if (reg_index not in exclude_indexes) and not (overwritten_or_cleared_mask & (1 << reg_index)):
                         used_before_overwritten_or_cleared_mask |= 1 << reg_index  # mark candidate as used before overwritten/cleared
@@ -1570,9 +1593,13 @@ def find_unused_register(excludes: list[str], i_line: int, lines: list[str], mod
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -1615,7 +1642,6 @@ def find_unused_register(excludes: list[str], i_line: int, lines: list[str], mod
                             candidate_mask &= ~(1 << reg_index) & 0xFF  # Mark candidate as not available
                 continue
             # It's a source or indirect operand?
-            #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
             if regs_list := cached_regs_used_as_source_or_indirect(line):
                 for reg_str in regs_list:
                     if reg_str.startswith(reg_type):
@@ -1623,10 +1649,9 @@ def find_unused_register(excludes: list[str], i_line: int, lines: list[str], mod
                         if reg_index not in exclude_indexes:
                             candidate_mask &= ~(1 << reg_index) & 0xFF  # Mark candidate as not available
             # It's a target operand?
-            #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-            if reg_used := cached_reg_used_as_target(line):
-                if reg_used.startswith(reg_type):
-                    reg_index = int(reg_used[2])  # Extract digit after '%x'
+            if reg_used_as_target := cached_reg_used_as_target(line):
+                if reg_used_as_target.startswith(reg_type):
+                    reg_index = int(reg_used_as_target[2])  # Extract digit after '%x'
                     if reg_index not in exclude_indexes:
                         candidate_mask &= ~(1 << reg_index) & 0xFF  # Mark candidate as not available
 
@@ -1828,9 +1853,13 @@ def find_regs_holding_zero(i_line: int, lines: list[str], modified_lines: list[s
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -1965,13 +1994,6 @@ def get_routine_first_instruction_pos(modified_lines: list[str]) -> int:
     print(f"{Fore.RED}[ERROR {THIS_INVOKE_ID}]{Style.RESET_ALL} Couldn't find first instruction in routine {func_name}")
     return (2**31) - 1
 
-# Pattern: <any_instr> *,sp
-# Adding (?![^;#\n]*) at the end which is a negative lookahead that ensures sp is 
-# not followed by any characters except ';', '#', or 'newline'.
-sp_modified_by_any_instruction_pattern = re.compile(
-    r'^\s*\w+(\.[bwl])?\s+[\d\w#\-\+\(\)%\.,]+,\s*%sp(?![^;#\n]*)'
-)
-
 def add_line_with_push_regs_into_stack(regs: list[str], target_lines: list[str], insert_at: int):
     """
     Insert at insert_at a movem/move push into stack instruction.
@@ -2077,26 +2099,26 @@ def replace_xN_by_xM_in_next_lines(xN: str, xM: str, i_line: int, lines: list[st
         else:
             # Check for overwrites/clears (if not used already)
             if match := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line):
-                instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matching with clr
+                instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matching with clr/sCC
                 src_complex = match.group(3)  # source operand for move/lea/sub/eor
-                instr_clr_or_sCC = match.group(4)
+                instr_clr_scc = match.group(4)
                 dest = match.group(6)  # reg being overwritten or cleared
-                # if matching sub or eor
+                # if matching sub/eor
                 if instr_overwritten and instr_overwritten.startswith(("sub","eor")):
-                    # sub or eor it self?
+                    # sub/eor it self?
                     if dest in src_complex and xN == dest:
                         xN_overwritten_or_cleared = True
                         # We have to continue visiting lines until a movem/move pops the xN register
                         continue
-                # if matching move or lea
+                # if matching move/lea
                 elif instr_overwritten and instr_overwritten.startswith(("move","lea")):
                     #if dest not in src_complex and xN == dest:
                     if xN == dest:
                         xN_overwritten_or_cleared = True
                         # We have to continue visiting lines until a movem/move pops the xN register
                         continue
-                # matching the clr or sCC instructions
-                elif instr_clr_or_sCC:
+                # matching the clr/sCC instructions
+                elif instr_clr_scc:
                     if xN == dest:
                         xN_overwritten_or_cleared = True
                         # We have to continue visiting lines until a movem/move pops the xN register
@@ -2107,7 +2129,6 @@ def replace_xN_by_xM_in_next_lines(xN: str, xM: str, i_line: int, lines: list[st
                     print(f"{Fore.RED}[ERROR {THIS_INVOKE_ID}]{Style.RESET_ALL} (2) At {func_name}: instruction not considered as clear or overwrite: {line}")
 
             # Check for register usage and collect the line index
-            #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
             if regs_list := cached_regs_used_as_source_or_indirect(line):
                 if xN in regs_list:
                     collected_indices.append(i)
@@ -2313,9 +2334,13 @@ def is_reg_used_before_overwritten_cleared_after_label_definition(xN: str, i_lin
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -2352,19 +2377,19 @@ def is_reg_used_before_overwritten_cleared_after_label_definition(xN: str, i_lin
                 if match := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line):
                     instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matching with clr/sCC
                     src_complex = match.group(3)  # source operand for move/lea/sub/eor
-                    instr_clr_or_sCC = match.group(4)
+                    instr_clr_scc = match.group(4)
                     dest = match.group(6)  # reg being overwritten or cleared
-                    # if matching sub or eor
+                    # if matching sub/eor
                     if instr_overwritten and instr_overwritten.startswith(("sub","eor")):
-                        # sub or eor it self?
+                        # sub/eor it self?
                         if xN in src_complex and xN == dest:
                             break  # Stop the analysis at current flow
-                    # if matching move
+                    # if matching move/lea
                     elif instr_overwritten and instr_overwritten.startswith(("move","lea")):
                         if xN not in src_complex and xN == dest:
                             break  # Stop the analysis at current flow
-                    # matching the clr or sCC instructions
-                    elif instr_clr_or_sCC:
+                    # matching the clr/sCC instructions
+                    elif instr_clr_scc:
                         if xN == dest:
                             break  # Stop the analysis at current flow
                     else:
@@ -2373,7 +2398,6 @@ def is_reg_used_before_overwritten_cleared_after_label_definition(xN: str, i_lin
                         print(f"{Fore.RED}[ERROR {THIS_INVOKE_ID}]{Style.RESET_ALL} (3) At {func_name}: instruction not considered as clear or overwrite: {line}")
 
                 # xN is used as source operand or in any indirection (in both source and target) operand
-                #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
                 if regs_list := cached_regs_used_as_source_or_indirect(line):
                     if xN in regs_list:
                         reg_xN_used = True
@@ -2393,9 +2417,8 @@ def is_reg_used_before_overwritten_cleared_after_label_definition(xN: str, i_lin
                         break  # Stop the analysis at current flow
 
                 # xN it's a target operand? Consider the reg as used
-                #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-                if reg_used := cached_reg_used_as_target(line):
-                    if xN == reg_used:
+                if reg_used_as_target := cached_reg_used_as_target(line):
+                    if xN == reg_used_as_target:
                         reg_xN_used = True
                         break  # Stop the analysis at current flow
 
@@ -2514,9 +2537,13 @@ def can_code_reach_label_definition_location(i_line: int, lines: list[str], modi
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -2669,9 +2696,13 @@ def get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN: str
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -2705,19 +2736,19 @@ def get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN: str
             if match := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line):
                 instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matching with clr/sCC
                 src_complex = match.group(3)  # source operand for move/lea/sub/eor
-                instr_clr_or_sCC = match.group(4)
+                instr_clr_scc = match.group(4)
                 dest = match.group(6)  # reg being overwritten or cleared
-                # if matching sub or eor
+                # if matching sub/eor
                 if instr_overwritten and instr_overwritten.startswith(("sub","eor")):
-                    # sub or eor it self?
+                    # sub/eor it self?
                     if xN in src_complex and xN == dest:
                         break  # Stop the analysis at current flow
-                # if matching move
+                # if matching move/lea
                 elif instr_overwritten and instr_overwritten.startswith(("move","lea")):
                     if xN not in src_complex and xN == dest:
                         break  # Stop the analysis at current flow
-                # matching the clr or sCC instructions
-                elif instr_clr_or_sCC:
+                # matching the clr/sCC instructions
+                elif instr_clr_scc:
                     if xN == dest:
                         break  # Stop the analysis at current flow
                 else:
@@ -2726,7 +2757,6 @@ def get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN: str
                     print(f"{Fore.RED}[ERROR {THIS_INVOKE_ID}]{Style.RESET_ALL} (3) At {func_name}: instruction not considered as clear or overwrite: {line}")
 
             # xN is used as source operand or in any indirection (in both source and target) operand
-            #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
             if regs_list := cached_regs_used_as_source_or_indirect(line):
                 if xN in regs_list:
                     collected_lines.append(line)
@@ -2755,9 +2785,8 @@ def get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN: str
                         break  # Stop the analysis at current flow
 
             # xN it's a target operand? Consider the reg as used
-            #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-            if reg_used := cached_reg_used_as_target(line):
-                if xN == reg_used:
+            if reg_used_as_target := cached_reg_used_as_target(line):
+                if xN == reg_used_as_target:
                     collected_lines.append(line)
                     if reg_use_occurr_mode == RegisterUsageOccurrenceMode.ALL_OCCURRENCES:
                         continue
@@ -2794,9 +2823,14 @@ def is_reg_used_before_overwritten_or_cleared_afterwards(xN: str, i_line: int, l
     matching_lines = get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN, i_line, lines, modified_lines, ignore_N_previous_lines, RegisterUsageOccurrenceMode.FIRST_OCCURRENCE_PER_CONTROL_FLOW)
     return len(matching_lines) > 0
 
-# bchg/bclr/bset/btst[.bl]  #imm,<ea>
-bit_operation_imm_over_ea_pattern = re.compile(
-    r'^\s*(bchg|bclr|bset|btst)(\.[bl])?\s+#(-?\d+|0[xX][0-9a-fA-F]+)?'
+# bchg/bclr/bset/btst[.bl]  #imm/dN,<ea>
+bit_operation_over_ea_pattern = re.compile(
+    r'^\s*(bchg|bclr|bset|btst)(\.[bl])?\s+'
+    r'('
+        r'(?:#-?\d+|0[xX][0-9a-fA-F]+)'
+        r'|'
+        r'%d[0-7]'
+    r')'
     r',(.+?)\s*(?:;.*)?$'           # Capture the effective address (non-greedy)
 )
 
@@ -2821,12 +2855,24 @@ def is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(xN: str
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
             if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
-                if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(matching_line):
-                    val = parseConstantUnsigned(match_bit_imm_op.group(3))
-                    # 0..7 are positions in lower byte
-                    # 8..15 are positions extending to word
+                match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
+                src_op = match_bit_instr.group(3)
+                dst_op = match_bit_instr.group(4)
+                # if destination is memory then it affects only the first byte
+                # bit_instr  *,<ea>
+                if not dst_op.startswith('%d'):
+                    continue
+                # if destination is a data reg then it spans to all the 32 bits
+                # bit_instr  #imm,dN
+                elif src_op.startswith('#'):
+                    imm = src_op[1:] # removes the '#'
+                    val = parseConstantUnsigned(imm)
+                    # 0..7 are positions on lower byte
+                    # 8..15 are positions on lower word
                     if val < 16:
                         continue
+            elif not s and match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
+                continue
             if not s and match_instr.group(1) == 'tas':
                 continue  # tas operates only in byte size
             if not s and match_instr.group(1) in {'muls','mulu','divs','divu','swap'}:
@@ -2861,8 +2907,18 @@ def is_reg_used_as_word_before_overwritten_or_cleared_afterwards(xN: str, i_line
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
             if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
-                if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(matching_line):
-                    val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
+                src_op = match_bit_instr.group(3)
+                dst_op = match_bit_instr.group(4)
+                # if destination is memory then it affects only the first byte
+                # bit_instr  *,<ea>
+                if not dst_op.startswith('%d'):
+                    pass
+                # if destination is a data reg then it spans to all the 32 bits
+                # bit_instr  #imm,dN
+                elif src_op.startswith('#'):
+                    imm = src_op[1:] # removes the '#'
+                    val = parseConstantUnsigned(imm)
                     # 8..15 are positions extending to word
                     if 8 <= val < 16:
                         continue
@@ -2898,11 +2954,23 @@ def is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(xN: str, i_line
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
             if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
-                if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(matching_line):
-                    val = parseConstantUnsigned(match_bit_imm_op.group(3))
-                    # 0..7 are positions in lower byte
+                match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
+                src_op = match_bit_instr.group(3)
+                dst_op = match_bit_instr.group(4)
+                # if destination is memory then it affects only the first byte
+                # bit_instr  *,<ea>
+                if not dst_op.startswith('%d'):
+                    continue
+                # if destination is a data reg then it spans to all the 32 bits
+                # bit_instr  #imm,dN
+                elif src_op.startswith('#'):
+                    imm = src_op[1:] # removes the '#'
+                    val = parseConstantUnsigned(imm)
+                    # 0..7 are positions on lower byte
                     if val < 8:
                         continue
+            elif not s and match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
+                continue
             if not s and match_instr.group(1) == 'tas':
                 continue  # tas operates only in byte size
             if s and s in {'.b'}:
@@ -3212,16 +3280,14 @@ def if_reg_not_used_anymore_then_remove_from_push_pop(xN: str, i_line: int, line
             continue
 
         # xN is used as source operand or in any indirection (in both source and target) operand
-        #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
         if regs_list := cached_regs_used_as_source_or_indirect(line):
             if xN in regs_list:
                 xN_used_backwards = True
                 break
 
         # It's a target operand?
-        #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-        if reg_used := cached_reg_used_as_target(line):
-            if xN == reg_used:
+        if reg_used_as_target := cached_reg_used_as_target(line):
+            if xN == reg_used_as_target:
                 xN_used_backwards = True
                 break
 
@@ -3247,16 +3313,14 @@ def if_reg_not_used_anymore_then_remove_from_push_pop(xN: str, i_line: int, line
             continue
 
         # xN is used as source operand or in any indirection (in both source and target) operand
-        #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line):
         if regs_list := cached_regs_used_as_source_or_indirect(line):
             if xN in regs_list:
                 xN_used_forwards = True
                 break
 
         # It's a target operand?
-        #if match := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-        if reg_used := cached_reg_used_as_target(line):
-            if xN == reg_used:
+        if reg_used_as_target := cached_reg_used_as_target(line):
+            if xN == reg_used_as_target:
                 xN_used_forwards = True
                 break
 
@@ -3512,9 +3576,13 @@ def replace_remaining_jsr_aN_calls(aN: str, i_line: int, lines: list[str], modif
                 continue
 
             # If is a conditional branch jcc/bcc or dbcc
-            elif match := (CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line)):
+            elif CONDITIONAL_DBCC_FLOW_REGEX.search(line) or CONDITIONAL_CONTROL_FLOW_REGEX.search(line):
                 # Get the target label
-                label = match.group(2)
+                label = ''
+                if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
+                    label = match.group(2)
+                elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
+                    label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
                 if label in control_flow_dict and label not in control_visited:
                     if CONTROL_FLOW_ANALYSIS_BRANCH_LATER:
@@ -3544,26 +3612,25 @@ def replace_remaining_jsr_aN_calls(aN: str, i_line: int, lines: list[str], modif
                             rem_end = len(target_array)
                 continue
 
-            # aN is overwritten/cleared by a move, sub or eor itself, or clr
+            # aN is overwritten/cleared by a move/lea or sub/eor itself, or clr/sCC
             if match := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line):
-                instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matched with the clr
+                instr_overwritten = match.group(1)  # move/lea/sub/eor, or empty if matched with clr/sCC
                 src_complex = match.group(3)  # source operand for move/lea/sub/eor
-                instr_clr_or_sCC = match.group(4)
+                instr_clr_scc = match.group(4)
                 dest = match.group(6)  # reg being overwritten or cleared
                 if dest.startswith("%a"):
-                    # if matching sub or eor
+                    # if matching sub/eor
                     if instr_overwritten and instr_overwritten.startswith(("sub","eor")):
-                        # sub or eor it self?
+                        # sub/eor it self?
                         if dest in src_complex and aN == dest:
                             break  # Stop the analysis at current flow
-                    # if matching move
+                    # if matching move/lea
                     elif instr_overwritten and instr_overwritten.startswith(("move","lea")):
-                        #if dest not in src_complex and aN == dest:
                         if aN == dest:
                             break  # Stop the analysis at current flow
-                    # matching the clr or sCC instructions
-                    elif instr_clr_or_sCC:
-                        if aN == dest:  # This won't never happen in a clr or sc instruction
+                    # matching clr/sCC
+                    elif instr_clr_scc:
+                        if aN == dest:
                             break  # Stop the analysis at current flow
                     else:
                         # Instruction not considered?
@@ -3588,6 +3655,17 @@ def replace_remaining_jsr_aN_calls(aN: str, i_line: int, lines: list[str], modif
 
     return replacement_counter
 
+MATH_EVAL_EXPR_REGEX = re.compile(r'^(-?\d+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?$')
+
+MATH_EVAL_SPLIT_TOKENS_REGEX = re.compile(r'([\-\+\*])')
+
+# Safe evaluation using operator precedence
+ops_for_eval = {
+    '+': operator.add,
+    '-': operator.sub,
+    '*': operator.mul
+}
+
 def evaluate_instr_math_expression(expr: str) -> int | None:
     """
     Evaluate a simple math expression in the form "value[.bwl] [+-* value[.bwl]]".
@@ -3600,7 +3678,7 @@ def evaluate_instr_math_expression(expr: str) -> int | None:
     expr = expr.replace(' ', '')
 
     # Check for basic pattern: optional sign followed by digits and optional operator with more digits
-    match_expr = re.fullmatch(r'^(-?\d+)(\.[bwl])?([\+\-\*]\d+)?(\.[bwl])?$', expr)
+    match_expr = MATH_EVAL_EXPR_REGEX.fullmatch(expr)
     if not match_expr:
         print(f"{Fore.RED}[ERROR {THIS_INVOKE_ID}]{Style.RESET_ALL} on evaluate_instr_math_expression(): match_expr didn't match: {expr}")
         return None
@@ -3609,35 +3687,31 @@ def evaluate_instr_math_expression(expr: str) -> int | None:
     if not match_expr.group(3):
         return int(match_expr.group(1))
 
+    expr_clean = match_expr.group(1) + match_expr.group(3)
+
     try:
-        expr_clean = match_expr.group(1)+match_expr.group(3)
-
-        # Safe evaluation using operator precedence
-        ops = {
-            '+': operator.add,
-            '-': operator.sub,
-            '*': operator.mul,
-        }
-
         # Find all numbers and operators
-        tokens = re.split(r'([\+\-\*])', expr_clean)  # Split on +, -, or *
+        tokens = MATH_EVAL_SPLIT_TOKENS_REGEX.split(expr_clean)  # Split on +, -, or *
         if len(tokens) == 1:
             # No operators, just a number
             return int(tokens[0])
 
         # Handle multiplication first (higher precedence)
-        for i in range(1, len(tokens), 2):
+        i = 1
+        while i < len(tokens):
             if tokens[i] == '*':
                 result = int(tokens[i-1]) * int(tokens[i+1])
                 tokens[i-1:i+2] = [str(result)]
-                i -= 2  # Adjust index after merging tokens
+                # Tokens merged go to i-1, so no need to advance
+            else:
+                i += 2
 
         # Now evaluate left to right for + and -
         result = int(tokens[0])
         for i in range(1, len(tokens), 2):
             op = tokens[i]
             num = int(tokens[i+1])
-            result = ops[op](result, num)
+            result = ops_for_eval[op](result, num)
 
         return result
 
@@ -3741,12 +3815,12 @@ RE_An_paren_plus = re.compile(r'^\((%a[0-7]|%sp)\)\+$')
 RE_An_minus_paren = re.compile(r'^-\((%a[0-7]|%sp)\)$')
 # (a[0-7]|pc,[ad][0-7][.s]), and all combinations
 RE_An_Xn = re.compile(r'^\((%a[0-7]|%sp|%pc),(%[ad][0-7]|%sp)(\.[bwl])?\)$')
-# d16[+-N](a[0-7]|pc), and all combinations. ie: 20+2(a0)
-RE_d16_An = re.compile(r'^(-?\d+(?:[\-\+]\d+)?|[0-9a-zA-Z_\.]+)\((%a[0-7]|%sp|%pc)\)$')
-# d8[+-N](a[0-7]|pc,[ad][0-7][.s]), and all combinations
-RE_d8_An_Xn = re.compile(r'^(-?\d+(?:[\-\+]\d+)?|[0-9a-zA-Z_\.]+)\((%a[0-7]|%sp|%pc),(%[ad][0-7]|%sp)(\.[bwl])?\)$')
-# Any label, function, or symbolName. ie: 1b, .L37, _loc1, memsetU16, xlt_all.0, context3D+12.l
-RE_label_function_symbol = re.compile(r'^[0-9a-zA-Z_\.]+(\.[bwl])?([\-\+]\d+)?(\.[bwl])?$')
+# d16[+-*N](a[0-7]|pc), and all combinations. ie: 20+2(a0)
+RE_d16_An = re.compile(r'^(-?\d+(?:[\-\+\*]\d+)?|[0-9a-zA-Z_\.]+)\((%a[0-7]|%sp|%pc)\)$')
+# d8[+-*N](a[0-7]|pc,[ad][0-7][.s]), and all combinations
+RE_d8_An_Xn = re.compile(r'^(-?\d+(?:[\-\+\*]\d+)?|[0-9a-zA-Z_\.]+)\((%a[0-7]|%sp|%pc),(%[ad][0-7]|%sp)(\.[bwl])?\)$')
+# Any label, function, or symbolName. ie: .L37, _loc1, memsetU16, xlt_all.0, context3D+12.l
+RE_label_function_symbol = re.compile(r'^[a-zA-Z_\.][0-9a-zA-Z_\.]+(\.[bwl])?([\-\+]\d+)?(\.[bwl])?$')
 # #symbolName[.s] ie: #xlt_all.0, #context3D+12.l
 RE_imm_symbol = re.compile(r'^#[a-zA-Z_\.][0-9a-zA-Z_\.]+(\.[bwl])?([\-\+]\d+)?(\.[bwl])?$')
 # value[.s]
@@ -3865,7 +3939,7 @@ def instruction_size(line_stripped: str) -> int:
     instr_op_base = opcode_components[0]
     op_size = '' if len(opcode_components) == 1 else opcode_components[1]
     if instr_op_base not in INSTR_BASE_SIZES_IN_WORDS:
-        #print(f'Unknown opcode:\t{line_stripped}   op_code={opcode}  operands={operands}  instr_op_base={instr_op_base}  op_size={op_size}')
+        print(f'{Fore.RED}[ERROR {THIS_INVOKE_ID}]{Style.RESET_ALL} Unknown opcode: {line_stripped}   op_code={opcode}  operands={operands}  instr_op_base={instr_op_base}  op_size={op_size}')
         return 0  # Unknown opcode
 
     # Instruction op base size
@@ -3893,7 +3967,7 @@ def is_size_directive_nearby_backwards(lines: list[str], i: int) -> bool:
     """
     # Scan backwards up to N lines
     N_lines = 20
-    for k in range(i, i-N_lines - 1, -1):
+    for k in range(i, max(0, i - N_lines) - 1, -1):
         if FUNCTION_SIZE_CALCULATION_REGEX.match(lines[k]):
             return True
     return False
@@ -3926,10 +4000,6 @@ def is_label_within_8_bytes_range(label: str, i_line: int, lines: list[str], mod
 
             # Whenever we detect the first declaration of a .bss section we can stop the analysis
             if range_scan_direction == RangeScanDirection.FORWARD and BSS_SECTION_REGEX.match(line):
-                return False
-
-            # Stop if exceeding max bytes
-            if bytes_accum > max_bytes:
                 return False
 
             # Handles .set directive. Eg: .set regs, 15
@@ -4019,6 +4089,11 @@ def is_label_within_8_bytes_range(label: str, i_line: int, lines: list[str], mod
                 rept_count = current_rept['rept_count']
                 bytes_accum += rept_count * current_rept['bytes_accum']
                 rept_stack.pop()
+
+                # Stop if exceeding max bytes
+                if bytes_accum > max_bytes:
+                    return False
+
                 continue
 
             # Check if this is the target label. 
@@ -4050,22 +4125,26 @@ def is_label_within_8_bytes_range(label: str, i_line: int, lines: list[str], mod
             else:
                 bytes_accum += instr_size
 
+            # Stop if exceeding max bytes
+            if bytes_accum > max_bytes:
+                return False
+
         # We can safely say that target label is within range
         return True
 
-    # Phase 1: Backward scan (modified_lines)
-    # But we are going to scan it in forward fashion. So first find target_label_def position.
+    # Option 1: Backward scan (modified_lines)
+    # We first find target_label_def position so from that location we can scan in forward fashion
     
     # A label further than this many lines can't be within MAX_BYTES_IN_8_BYTES_RANGE_BACKWARDS bytes.
-    BACKWARD_SCAN_MAX_LINES = 256
+    BACKWARD_SCAN_MAX_LINES_FOR_LABEL_DEF = 256
 
     start_idx = len(modified_lines) - 1
-    end_idx = max(0, start_idx - BACKWARD_SCAN_MAX_LINES)
-    for i in range(start_idx, end_idx - 1, -1):  # Backwards scan
+    end_idx = max(0, start_idx - BACKWARD_SCAN_MAX_LINES_FOR_LABEL_DEF)
+    for i in range(start_idx, end_idx - 1, -1):  # Backwards scan to find the target label
         line = modified_lines[i]
         # Remove leading whitespaces for next checks. Trailing whitespaces were removed in an earlier stage
         stripped = line.lstrip()
-        # Check if this line is where the target label is defined
+        # If we found the target label definition then we only need to scan backwards
         if stripped.startswith(target_label_def):
             # Special case for infinite loops (like the one in VDP_resetScreen())
             if i == start_idx:
@@ -4076,17 +4155,15 @@ def is_label_within_8_bytes_range(label: str, i_line: int, lines: list[str], mod
                 modified_lines,
                 target_label_def_position + 1,
                 len(modified_lines),
-                MAX_BYTES_IN_8_BYTES_RANGE_BACKWARDS,
+                MAX_BYTES_IN_8_BYTES_RANGE_BACKWARDS,  # branch instruction short size is already accounted in the constant
                 RangeScanDirection.BACKWARD
             )
-            if is_in_range:
-                return True
-            break
+            return is_in_range
 
-    # Phase 2: Forward scan (remaining lines)
+    # Option 2: Forward scan (remaining lines)
     is_in_range = check_if_label_is_in_range(
         lines,
-        i_line + 1,
+        i_line,
         len(lines),
         MAX_BYTES_IN_8_BYTES_RANGE_FORWARDS,
         RangeScanDirection.FORWARD
@@ -4128,9 +4205,8 @@ def is_dN_set_for_ccr_for_bcc(lines: list[str], modified_lines: list[str], dN: s
                 is_dN_target = False
 
                 # When dN is the target -> make sure the instruction sets the CCR flags: N,Z,V,C
-                #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-                if reg_used := cached_reg_used_as_target(line):
-                    if dN == reg_used:
+                if reg_used_as_target := cached_reg_used_as_target(line):
+                    if dN == reg_used_as_target:
                         is_dN_target = True
                         if is_istruction_modifying_CCR_flags_for_BCC(match_instr.group(1)):
                             dN_set_for_ccr = True
@@ -4145,9 +4221,8 @@ def is_dN_set_for_ccr_for_bcc(lines: list[str], modified_lines: list[str], dN: s
                 # If instruction does not contain dN as target but it sets CCR flags for BCC -> stop the analysis
                 if not is_dN_target and match_instr and is_istruction_modifying_CCR_flags_for_BCC(match_instr.group(1)):
                     # Ensure the instruction is not an alias of movea/adda/suba by checking the target reg
-                    #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-                    if reg_used := cached_reg_used_as_target(line):
-                        if not reg_used.startswith(("%a","%sp")):
+                    if reg_used_as_target := cached_reg_used_as_target(line):
+                        if not reg_used_as_target.startswith(("%a","%sp")):
                             return False
                     else:    
                         return False
@@ -4172,9 +4247,8 @@ def is_dN_set_for_ccr_for_bcc(lines: list[str], modified_lines: list[str], dN: s
                 is_dN_target = False
 
                 # When dN is the target -> make sure the instruction sets the CCR flags: N,Z,V,C
-                #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-                if reg_used := cached_reg_used_as_target(line):
-                    if dN == reg_used:
+                if reg_used_as_target := cached_reg_used_as_target(line):
+                    if dN == reg_used_as_target:
                         is_dN_target = True
                         if is_istruction_modifying_CCR_flags_for_BCC(match_instr.group(1)):
                             dN_set_for_ccr = True
@@ -4189,9 +4263,8 @@ def is_dN_set_for_ccr_for_bcc(lines: list[str], modified_lines: list[str], dN: s
                 # If instruction does not contain dN as target but it sets CCR flags for BCC -> stop the analysis
                 if not is_dN_target and match_instr and is_istruction_modifying_CCR_flags_for_BCC(match_instr.group(1)):
                     # Ensure the instruction is not an alias of movea/adda/suba by checking the target reg
-                    #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-                    if reg_used := cached_reg_used_as_target(line):
-                        if not reg_used.startswith(("%a","%sp")):
+                    if reg_used_as_target := cached_reg_used_as_target(line):
+                        if not reg_used_as_target.startswith(("%a","%sp")):
                             return False
                     else:
                         return False
@@ -4213,9 +4286,8 @@ def get_validation_for_redundant_tst_optimization(i_line: int, lines: list[str],
     """
     if UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line) or FUNCTION_EXIT_REGEX.match(line):
         return RedundantTestResult.UNCONDITIONAL_BRANCH_OR_EXIT
-    #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-    if reg_used := cached_reg_used_as_target(line):
-        if dN == reg_used:
+    if reg_used_as_target := cached_reg_used_as_target(line):
+        if dN == reg_used_as_target:
             return RedundantTestResult.REG_SET
     if match_over := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line):
         if dN == match_over.group(6):  # reg being overwritten or cleared
@@ -4223,9 +4295,8 @@ def get_validation_for_redundant_tst_optimization(i_line: int, lines: list[str],
     if match_instr := INSTRUCTION_WITH_SIZE_REGEX.match(line):
         if is_istruction_modifying_CCR_flags_for_BCC(match_instr.group(1)):
             # Ensure the instruction is not an alias of movea/adda/suba by checking the target reg
-            #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line)):
-            if reg_used := cached_reg_used_as_target(line):
-                if not reg_used.startswith(("%a","%sp")):
+            if reg_used_as_target := cached_reg_used_as_target(line):
+                if not reg_used_as_target.startswith(("%a","%sp")):
                     return RedundantTestResult.INSTR_MODIFY_CCR
             else:
                 return RedundantTestResult.INSTR_MODIFY_CCR
@@ -4329,7 +4400,7 @@ IS_ROXL_INSTRUCTION_REGEX = re.compile(r'^\s*roxl\.[bwl]\s+[^,]+,\s*%d[0-7]')
 move_disp_aN_into_xN_pattern = re.compile(
     r'^(\s*)(?:movea?)\.([wl])(\s+)'      # move.[w/l] or movea.[w/l]
     r'(?:'                                # Non-capturing group
-        r'(-?\d+(?:[\-\+]\d+)?)\((%a[0-7]|%sp)\)'   # disp(aN) where disp can be disp[+-N]
+        r'(-?\d+(?:[\-\+\*]\d+)?)\((%a[0-7]|%sp)\)'   # disp(aN) where disp can be disp[+-*N]
         r'|'                              # OR
         r'\((%a[0-7]|%sp)\)'              # (aN)
     r')'                                  # End non-capturing group
@@ -4341,9 +4412,9 @@ btst_7th_ea_pattern = re.compile(
     r'(?!'                                # Negative lookahead for invalid modes
         r'%d[0-7]\b'                      # Data registers %d0-%d7
         r'|'                              # OR
-        r'-?\d+(?:[\-\+]\d+)?\(%pc\)'     # disp(pc), where disp can be disp[+-N]
+        r'-?\d+(?:[\-\+\*]\d+)?\(%pc\)'   # disp(pc), where disp can be disp[+-*N]
         r'|'                              # OR
-        r'-?\d+(?:[\-\+]\d+)?\(%pc,(?:%[ad][0-7](?:\.[bwl])?|%sp)\)'   # disp(pc,xN.s) where disp can be disp[+-N]
+        r'-?\d+(?:[\-\+\*]\d+)?\(%pc,(?:%[ad][0-7](?:\.[bwl])?|%sp)\)'   # disp(pc,xN.s) where disp can be disp[+-*N]
     r')'                                  # End negative lookahead for invalid modes
     r'(.+?)\s*(?:;.*)?$'                  # Capture the valid effective address (non-greedy)
 )
@@ -4355,7 +4426,7 @@ btst_val_dN_pattern = re.compile(
 move_disp_aN_or_pc_into_aM_pattern = re.compile(
     r'^(\s*)(?:move|movea)\.l(\s+)'        # Instruction
     r'(?:'                                 # Non-capturing group
-        r'(-?\d+(?:[\-\+]\d+)?)?\('        # "val(" or just "(" where val can be val[+-N]
+        r'(-?\d+(?:[\-\+\*]\d+)?)?\('      # "val(" or just "(" where val can be val[+-*N]
     r')'                                   # End non-capturing group
     r'(%a[0-7]|%sp|%pc)\),\s*(%a[0-7]|%sp)'  # Match with: aN),aM
 )
@@ -4363,25 +4434,25 @@ move_disp_aN_or_pc_into_aM_pattern = re.compile(
 move_disp_aN_or_pc_dN_into_aM_pattern = re.compile(
     r'^(\s*)(?:move|movea)\.l(\s+)'        # Instruction
     r'(?:'                                 # Non-capturing group
-        r'(-?\d+(?:[\-\+]\d+)?)?\('        # "val(" or just "(" where val can be val[+-N]
+        r'(-?\d+(?:[\-\+\*]\d+)?)?\('      # "val(" or just "(" where val can be val[+-*N]
     r')'                                   # End non-capturing group
     r'(%a[0-7]|%sp|%pc),(%d[0-7]\.[bwl])\),\s*(%a[0-7]|%sp)'  # Match with: aN,dN.s),aM
 )
 
-# lea label_or_disp[.bwl][+/-N](aN/SP/PC),an/SP
+# lea label_or_disp[.bwl][+-*N](aN/SP/PC),an/SP
 lea_label_or_disp_aN_or_pc_into_aM_pattern = re.compile(
     r'^(\s*)lea(\s+)'                        # Instruction
     r'(?:'                                   # Non-capturing group
-        r'(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+]\d+)?)?\('   # "label_or_disp(" or just "(". Considers [.bwl][+-N]
+        r'(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+\*]\d+)?)?\('   # "label_or_disp(" or just "(". Considers [.bwl][+-*N]
     r')'                                     # End non-capturing group
     r'(%a[0-7]|%sp|%pc)\),\s*(%a[0-7]|%sp)'  # Match with: aN),aM
 )
 
-# lea label_or_disp[.bwl][+/-N](aN/SP/PC,xN.s),an/SP
+# lea label_or_disp[.bwl][+-*N](aN/SP/PC,xN.s),an/SP
 lea_label_or_disp_aN_or_pc_dN_into_aM_pattern = re.compile(
     r'^(\s*)lea(\s+)'                      # Instruction
     r'(?:'                                 # Non-capturing group
-        r'(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+]\d+)?)?\('   # "label_or_disp(" or just "(". Considers [.bwl][+-N]
+        r'(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+\*]\d+)?)?\('   # "label_or_disp(" or just "(". Considers [.bwl][+-*N]
     r')'                                   # End non-capturing group
     r'(%a[0-7]|%sp|%pc),(%d[0-7]\.[bwl])\),\s*(%a[0-7]|%sp)'  # Match with: aN,dN.s),aM
 )
@@ -4391,15 +4462,15 @@ move_ea_into_dN_pattern = re.compile(
     r'(?:'
     r'(%d[0-7]|%a[0-7]|%sp|-?\(%a[0-7]\)\+?|-?\(%sp\)\+?)'  # dN/aN or (aN) or -(aN) or (aN)+
     r'|'
-    r'(#?[a-zA-Z_\.][0-9a-zA-Z_\.]+(?:\.[bwl])?)'  # label[.s] or symbol[.s] or #symbol[.s].
+    r'(#?[a-zA-Z_\.][0-9a-zA-Z_\.]+(?:\.[bwl])?)'  # label[.s] or symbol[.s] or #symbol[.s]
     r'|'
     r'(#?(?:-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?)'  # ABS[.s] or #value[.s]
     r'|'
     r'(\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # (aN/SP/PC,xN.s)
     r'|'
-    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-N](aN/SP/PC)
+    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-*N](aN/SP/PC)
     r'|'
-    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-N](aN/SP/PC,xN.s)
+    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-*N](aN/SP/PC,xN.s)
     r')'
     r',\s*(%d[0-7])\b'
 )
@@ -4409,17 +4480,17 @@ move_ea_into_symbol_pattern = re.compile(
     r'(?:'
     r'(%d[0-7]|%a[0-7]|%sp|-?\(%a[0-7]\)\+?|-?\(%sp\)\+?)'  # dN/aN or (aN) or -(aN) or (aN)+
     r'|'
-    r'(#?[a-zA-Z_\.][0-9a-zA-Z_\.]+(?:\.[bwl])?)'  # label[.s] or symbol[.s] or #symbol[.s].
+    r'(#?[a-zA-Z_\.][0-9a-zA-Z_\.]+(?:\.[bwl])?)'  # label[.s] or symbol[.s] or #symbol[.s]
     r'|'
     r'(#?(?:-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?)'  # ABS[.s] or #value[.s]
     r'|'
     r'(\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # (aN/SP/PC,xN.s)
     r'|'
-    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-N](aN/SP/PC)
+    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-*N](aN/SP/PC)
     r'|'
-    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-N](aN/SP/PC,xN.s)
+    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-*N](aN/SP/PC,xN.s)
     r')'
-    r',\s*([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r',\s*([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'  # symbolName[.wl][+-N]
 )
 
 # Every instruction that sets ea into dN and sets CCR flags N,Z,V,C for later BCC usage
@@ -4434,9 +4505,9 @@ instr_set_ea_into_dN_for_ccr_pattern = re.compile(
     r'|'
     r'(\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # (aN/SP/PC,xN.s)
     r'|'
-    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-N](aN/SP/PC)
+    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc)\))'  # label_or_disp[+-*N](aN/SP/PC)
     r'|'
-    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-N](aN/SP/PC,xN.s)
+    r'((?:-?[0-9a-zA-Z_\.]+)(?:[\-\+\*]\d+)?\((?:%a[0-7]|%sp|%pc),(?:%[ad][0-7](?:\.[bwl])?|%sp)\))'  # label_or_disp[+-*N](aN/SP/PC,xN.s)
     r')'
     r',\s*(%d[0-7])\b'
 )
@@ -4451,7 +4522,7 @@ copy_memory_by_consecutive_indirection_into_memory_aN_pattern = re.compile(
     r'^(\s*)move\.([wl])(\s+)(-?\d+)?\((%a[0-7])\),\s*\((%a[0-7])\)\s*(?:;.*)?$'
 )
 
-# clr.s  symbolName[.wl][+/-N]
+# clr.s  symbolName[.wl][+-N]
 clr_symbol_pattern = re.compile(
     r'^(\s*)clr\.([bwl])(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
@@ -4524,15 +4595,27 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                                 s = 'w'
                                                 size_deducted = True
                                             elif instr in {'bchg','bclr','bset','btst'}:
-                                                if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                                    val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                                match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                                src_op = match_bit_instr.group(3)
+                                                # We know destination is a data reg then it spans to all the 32 bits:
+                                                # bit_instr  #imm,dN
+                                                # So let's analyze what bit is affecting
+                                                if src_op.startswith('#'):
+                                                    imm = src_op[1:] # removes the '#'
+                                                    val = parseConstantUnsigned(imm)
+                                                    # 0..7 are positions on lower byte
                                                     if val < 8:
                                                         s = 'b'
+                                                    # 8..15 are positions on lower word
                                                     elif val < 16:
                                                         s = 'w' 
+                                                    # positions to higher word
                                                     else:
                                                         s = 'l'
-                                                    size_deducted = True
+                                                # If source operand is not an immediate then assume it affects the highest bit
+                                                else:
+                                                    s = 'l'
+                                                size_deducted = True
                                         # Same instruction size
                                         if s == s_tst:
                                             optimized_lines = [line_A, line_B, line_C, line_D, line_E, line_F, line_H]
@@ -4554,23 +4637,23 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                             if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                                 line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                                # label_or_disp[+-N](aN/SP/PC)
-                                                if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                                # label_or_disp[+-*N](aN/SP/PC)
+                                                if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                                     label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                     label_or_disp_updated = label_or_disp
-                                                    if isValue(label_or_disp):
-                                                        disp = parseConstantSigned(label_or_disp, 16)
+                                                    if isValue(match_ea.group(1)):
+                                                        disp = evaluate_instr_math_expression(label_or_disp)
                                                         add_disp_offset = 3 if s_tst == 'b' else 2
                                                         label_or_disp_updated = str(disp + add_disp_offset)
                                                     ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                                     line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                                # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                                elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                                # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                                elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                                     label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                     label_or_disp_updated = label_or_disp
-                                                    if isValue(label_or_disp):
-                                                        disp = parseConstantSigned(label_or_disp, 8)
+                                                    if isValue(match_ea.group(1)):
+                                                        disp = evaluate_instr_math_expression(label_or_disp)
                                                         add_disp_offset = 3 if s_tst == 'b' else 2
                                                         label_or_disp_updated = str(disp + add_disp_offset)
                                                     aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -4650,15 +4733,27 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                                     s = 'w'
                                                     size_deducted = True
                                                 elif instr in {'bchg','bclr','bset','btst'}:
-                                                    if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                                        val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                                    match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                                    src_op = match_bit_instr.group(3)
+                                                    # We know destination is a data reg then it spans to all the 32 bits:
+                                                    # bit_instr  #imm,dN
+                                                    # So let's analyze what bit is affecting
+                                                    if src_op.startswith('#'):
+                                                        imm = src_op[1:] # removes the '#'
+                                                        val = parseConstantUnsigned(imm)
+                                                        # 0..7 are positions on lower byte
                                                         if val < 8:
                                                             s = 'b'
+                                                        # 8..15 are positions on lower word
                                                         elif val < 16:
                                                             s = 'w' 
+                                                        # positions to higher word
                                                         else:
                                                             s = 'l'
-                                                        size_deducted = True
+                                                    # If source operand is not an immediate then assume it affects the highest bit
+                                                    else:
+                                                        s = 'l'
+                                                    size_deducted = True
                                             # Same instruction size
                                             if s == s_tst:
                                                 # Re order lines
@@ -4681,23 +4776,23 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                                 if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                                     line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                                    # label_or_disp[+-N](aN/SP/PC)
-                                                    if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                                    # label_or_disp[+-*N](aN/SP/PC)
+                                                    if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                         label_or_disp_updated = label_or_disp
-                                                        if isValue(label_or_disp):
-                                                            disp = parseConstantSigned(label_or_disp, 16)
+                                                        if isValue(match_ea.group(1)):
+                                                            disp = evaluate_instr_math_expression(label_or_disp)
                                                             add_disp_offset = 3 if s_tst == 'b' else 2
                                                             label_or_disp_updated = str(disp + add_disp_offset)
                                                         ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                                         line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                                    # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                                    # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                         label_or_disp_updated = label_or_disp
-                                                        if isValue(label_or_disp):
-                                                            disp = parseConstantSigned(label_or_disp, 8)
+                                                        if isValue(match_ea.group(1)):
+                                                            disp = evaluate_instr_math_expression(label_or_disp)
                                                             add_disp_offset = 3 if s_tst == 'b' else 2
                                                             label_or_disp_updated = str(disp + add_disp_offset)
                                                         aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -4995,15 +5090,27 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                             s = 'w'
                                             size_deducted = True
                                         elif instr in {'bchg','bclr','bset','btst'}:
-                                            if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                                val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                            match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                            src_op = match_bit_instr.group(3)
+                                            # We know destination is a data reg then it spans to all the 32 bits:
+                                            # bit_instr  #imm,dN
+                                            # So let's analyze what bit is affecting
+                                            if src_op.startswith('#'):
+                                                imm = src_op[1:] # removes the '#'
+                                                val = parseConstantUnsigned(imm)
+                                                # 0..7 are positions on lower byte
                                                 if val < 8:
                                                     s = 'b'
+                                                # 8..15 are positions on lower word
                                                 elif val < 16:
                                                     s = 'w' 
+                                                # positions to higher word
                                                 else:
                                                     s = 'l'
-                                                size_deducted = True
+                                            # If source operand is not an immediate then assume it affects the highest bit
+                                            else:
+                                                s = 'l'
+                                            size_deducted = True
                                     # Same instruction size
                                     if s == s_tst:
                                         optimized_lines = [line_A, line_B, line_C, line_D, line_E, line_G]
@@ -5025,23 +5132,23 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                         if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                             line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                            # label_or_disp[+-N](aN/SP/PC)
-                                            if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                            # label_or_disp[+-*N](aN/SP/PC)
+                                            if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                                 label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                 label_or_disp_updated = label_or_disp
-                                                if isValue(label_or_disp):
-                                                    disp = parseConstantSigned(label_or_disp, 16)
+                                                if isValue(match_ea.group(1)):
+                                                    disp = evaluate_instr_math_expression(label_or_disp)
                                                     add_disp_offset = 3 if s_tst == 'b' else 2
                                                     label_or_disp_updated = str(disp + add_disp_offset)
                                                 ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                                 line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                            # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                            elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                            # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                            elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                                 label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                 label_or_disp_updated = label_or_disp
-                                                if isValue(label_or_disp):
-                                                    disp = parseConstantSigned(label_or_disp, 8)
+                                                if isValue(match_ea.group(1)):
+                                                    disp = evaluate_instr_math_expression(label_or_disp)
                                                     add_disp_offset = 3 if s_tst == 'b' else 2
                                                     label_or_disp_updated = str(disp + add_disp_offset)
                                                 aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -5113,15 +5220,27 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                                 s = 'w'
                                                 size_deducted = True
                                             elif instr in {'bchg','bclr','bset','btst'}:
-                                                if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                                    val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                                match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                                src_op = match_bit_instr.group(3)
+                                                # We know destination is a data reg then it spans to all the 32 bits:
+                                                # bit_instr  #imm,dN
+                                                # So let's analyze what bit is affecting
+                                                if src_op.startswith('#'):
+                                                    imm = src_op[1:] # removes the '#'
+                                                    val = parseConstantUnsigned(imm)
+                                                    # 0..7 are positions on lower byte
                                                     if val < 8:
                                                         s = 'b'
+                                                    # 8..15 are positions on lower word
                                                     elif val < 16:
                                                         s = 'w' 
+                                                    # positions to higher word
                                                     else:
                                                         s = 'l'
-                                                    size_deducted = True
+                                                # If source operand is not an immediate then assume it affects the highest bit
+                                                else:
+                                                    s = 'l'
+                                                size_deducted = True
                                         # Same instruction size
                                         if s == s_tst:
                                             # Re order lines
@@ -5144,23 +5263,23 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                             if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                                 line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                                # label_or_disp[+-N](aN/SP/PC)
-                                                if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                                # label_or_disp[+-*N](aN/SP/PC)
+                                                if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                                     label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                     label_or_disp_updated = label_or_disp
-                                                    if isValue(label_or_disp):
-                                                        disp = parseConstantSigned(label_or_disp, 16)
+                                                    if isValue(match_ea.group(1)):
+                                                        disp = evaluate_instr_math_expression(label_or_disp)
                                                         add_disp_offset = 3 if s_tst == 'b' else 2
                                                         label_or_disp_updated = str(disp + add_disp_offset)
                                                     ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                                     line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                                # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                                elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                                # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                                elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                                     label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                     label_or_disp_updated = label_or_disp
-                                                    if isValue(label_or_disp):
-                                                        disp = parseConstantSigned(label_or_disp, 8)
+                                                    if isValue(match_ea.group(1)):
+                                                        disp = evaluate_instr_math_expression(label_or_disp)
                                                         add_disp_offset = 3 if s_tst == 'b' else 2
                                                         label_or_disp_updated = str(disp + add_disp_offset)
                                                     aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -5710,15 +5829,27 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                         s = 'w'
                                         size_deducted = True
                                     elif instr in {'bchg','bclr','bset','btst'}:
-                                        if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                            val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                        match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                        src_op = match_bit_instr.group(3)
+                                        # We know destination is a data reg then it spans to all the 32 bits:
+                                        # bit_instr  #imm,dN
+                                        # So let's analyze what bit is affecting
+                                        if src_op.startswith('#'):
+                                            imm = src_op[1:] # removes the '#'
+                                            val = parseConstantUnsigned(imm)
+                                            # 0..7 are positions on lower byte
                                             if val < 8:
                                                 s = 'b'
+                                            # 8..15 are positions on lower word
                                             elif val < 16:
                                                 s = 'w' 
+                                            # positions to higher word
                                             else:
                                                 s = 'l'
-                                            size_deducted = True
+                                        # If source operand is not an immediate then assume it affects the highest bit
+                                        else:
+                                            s = 'l'
+                                        size_deducted = True
                                 # Same instruction size
                                 if s == s_tst:
                                     optimized_lines = [line_A, line_B, line_C, line_D, line_F]
@@ -5740,23 +5871,23 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                     if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                         line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                        # label_or_disp[+-N](aN/SP/PC)
-                                        if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                        # label_or_disp[+-*N](aN/SP/PC)
+                                        if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                             label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                             label_or_disp_updated = label_or_disp
-                                            if isValue(label_or_disp):
-                                                disp = parseConstantSigned(label_or_disp, 16)
+                                            if isValue(match_ea.group(1)):
+                                                disp = evaluate_instr_math_expression(label_or_disp)
                                                 add_disp_offset = 3 if s_tst == 'b' else 2
                                                 label_or_disp_updated = str(disp + add_disp_offset)
                                             ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                             line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                        # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                        elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                        # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                        elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                             label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                             label_or_disp_updated = label_or_disp
-                                            if isValue(label_or_disp):
-                                                disp = parseConstantSigned(label_or_disp, 8)
+                                            if isValue(match_ea.group(1)):
+                                                disp = evaluate_instr_math_expression(label_or_disp)
                                                 add_disp_offset = 3 if s_tst == 'b' else 2
                                                 label_or_disp_updated = str(disp + add_disp_offset)
                                             aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -5820,15 +5951,27 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                             s = 'w'
                                             size_deducted = True
                                         elif instr in {'bchg','bclr','bset','btst'}:
-                                            if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                                val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                            match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                            src_op = match_bit_instr.group(3)
+                                            # We know destination is a data reg then it spans to all the 32 bits:
+                                            # bit_instr  #imm,dN
+                                            # So let's analyze what bit is affecting
+                                            if src_op.startswith('#'):
+                                                imm = src_op[1:] # removes the '#'
+                                                val = parseConstantUnsigned(imm)
+                                                # 0..7 are positions on lower byte
                                                 if val < 8:
                                                     s = 'b'
+                                                # 8..15 are positions on lower word
                                                 elif val < 16:
                                                     s = 'w' 
+                                                # positions to higher word
                                                 else:
                                                     s = 'l'
-                                                size_deducted = True
+                                            # If source operand is not an immediate then assume it affects the highest bit
+                                            else:
+                                                s = 'l'
+                                            size_deducted = True
                                     # Same instruction size
                                     if s == s_tst:
                                         # Re order lines
@@ -5851,23 +5994,23 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                         if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                             line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                            # label_or_disp[+-N](aN/SP/PC)
-                                            if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                            # label_or_disp[+-*N](aN/SP/PC)
+                                            if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                                 label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                 label_or_disp_updated = label_or_disp
-                                                if isValue(label_or_disp):
-                                                    disp = parseConstantSigned(label_or_disp, 16)
+                                                if isValue(match_ea.group(1)):
+                                                    disp = evaluate_instr_math_expression(label_or_disp)
                                                     add_disp_offset = 3 if s_tst == 'b' else 2
                                                     label_or_disp_updated = str(disp + add_disp_offset)
                                                 ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                                 line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                            # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                            elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                            # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                            elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                                 label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                                 label_or_disp_updated = label_or_disp
-                                                if isValue(label_or_disp):
-                                                    disp = parseConstantSigned(label_or_disp, 8)
+                                                if isValue(match_ea.group(1)):
+                                                    disp = evaluate_instr_math_expression(label_or_disp)
                                                     add_disp_offset = 3 if s_tst == 'b' else 2
                                                     label_or_disp_updated = str(disp + add_disp_offset)
                                                 aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -6546,7 +6689,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
         # sub*.s  #2,sp                           move.w    symbol_or_mem[+-L],-4(sp)
         # move.w  symbol_or_mem[+-L],-(sp)        subq.w    #6,sp
         # sub*.s  #2,sp
-        push_word_symbol_into_sp = r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)'
+        push_word_symbol_into_sp = r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*-\(%sp\)'
         matchA = re_match(push_word_symbol_into_sp, line_A)
         if matchA:
             subtract_2_from_sp = r'^\s*(sub|suba|subq)\.[wl]\s+#2,\s*%sp'
@@ -6690,7 +6833,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                     matchD = re_match(r'^\s*(add|sub)\.l\s+(%d[0-7]),\s*(%d[0-7])', line_D)
                     if matchD and dN == matchD.group(2) and dM == matchD.group(3):
                         alu = matchD.group(1)
-                        matchE = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_E)
+                        matchE = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_E)
                         if matchE:
                             symbol_or_mem_full = ''.join(matchE.group(i) for i in range(1, 5) if matchE.group(i))
                             aN = matchE.group(5)
@@ -6793,15 +6936,27 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                     s = 'w'
                                     size_deducted = True
                                 elif instr in {'bchg','bclr','bset','btst'}:
-                                    if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                        val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                    match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                    src_op = match_bit_instr.group(3)
+                                    # We know destination is a data reg then it spans to all the 32 bits:
+                                    # bit_instr  #imm,dN
+                                    # So let's analyze what bit is affecting
+                                    if src_op.startswith('#'):
+                                        imm = src_op[1:] # removes the '#'
+                                        val = parseConstantUnsigned(imm)
+                                        # 0..7 are positions on lower byte
                                         if val < 8:
                                             s = 'b'
+                                        # 8..15 are positions on lower word
                                         elif val < 16:
                                             s = 'w' 
+                                        # positions to higher word
                                         else:
                                             s = 'l'
-                                        size_deducted = True
+                                    # If source operand is not an immediate then assume it affects the highest bit
+                                    else:
+                                        s = 'l'
+                                    size_deducted = True
                             # Same instruction size
                             if s == s_tst:
                                 optimized_lines = [line_A, line_B, line_C, line_E]
@@ -6823,23 +6978,23 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                     line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                    # label_or_disp[+-N](aN/SP/PC)
-                                    if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                    # label_or_disp[+-*N](aN/SP/PC)
+                                    if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                         label_or_disp_updated = label_or_disp
-                                        if isValue(label_or_disp):
-                                            disp = parseConstantSigned(label_or_disp, 16)
+                                        if isValue(match_ea.group(1)):
+                                            disp = evaluate_instr_math_expression(label_or_disp)
                                             add_disp_offset = 3 if s_tst == 'b' else 2
                                             label_or_disp_updated = str(disp + add_disp_offset)
                                         ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                         line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                    # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                    # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                         label_or_disp_updated = label_or_disp
-                                        if isValue(label_or_disp):
-                                            disp = parseConstantSigned(label_or_disp, 8)
+                                        if isValue(match_ea.group(1)):
+                                            disp = evaluate_instr_math_expression(label_or_disp)
                                             add_disp_offset = 3 if s_tst == 'b' else 2
                                             label_or_disp_updated = str(disp + add_disp_offset)
                                         aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -6895,15 +7050,27 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                         s = 'w'
                                         size_deducted = True
                                     elif instr in {'bchg','bclr','bset','btst'}:
-                                        if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                            val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                        match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                        src_op = match_bit_instr.group(3)
+                                        # We know destination is a data reg then it spans to all the 32 bits:
+                                        # bit_instr  #imm,dN
+                                        # So let's analyze what bit is affecting
+                                        if src_op.startswith('#'):
+                                            imm = src_op[1:] # removes the '#'
+                                            val = parseConstantUnsigned(imm)
+                                            # 0..7 are positions on lower byte
                                             if val < 8:
                                                 s = 'b'
+                                            # 8..15 are positions on lower word
                                             elif val < 16:
                                                 s = 'w' 
+                                            # positions to higher word
                                             else:
                                                 s = 'l'
-                                            size_deducted = True
+                                        # If source operand is not an immediate then assume it affects the highest bit
+                                        else:
+                                            s = 'l'
+                                        size_deducted = True
                                 # Same instruction size
                                 if s == s_tst:
                                     # Re order lines
@@ -6926,23 +7093,23 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                     if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                         line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                        # label_or_disp[+-N](aN/SP/PC)
-                                        if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                        # label_or_disp[+-*N](aN/SP/PC)
+                                        if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                             label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                             label_or_disp_updated = label_or_disp
-                                            if isValue(label_or_disp):
-                                                disp = parseConstantSigned(label_or_disp, 16)
+                                            if isValue(match_ea.group(1)):
+                                                disp = evaluate_instr_math_expression(label_or_disp)
                                                 add_disp_offset = 3 if s_tst == 'b' else 2
                                                 label_or_disp_updated = str(disp + add_disp_offset)
                                             ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                             line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                        # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                        elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                        # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                        elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                             label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                             label_or_disp_updated = label_or_disp
-                                            if isValue(label_or_disp):
-                                                disp = parseConstantSigned(label_or_disp, 8)
+                                            if isValue(match_ea.group(1)):
+                                                disp = evaluate_instr_math_expression(label_or_disp)
                                                 add_disp_offset = 3 if s_tst == 'b' else 2
                                                 label_or_disp_updated = str(disp + add_disp_offset)
                                             aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -7154,9 +7321,8 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
     if matchA and is_istruction_modifying_CCR_flags_for_BCC(matchA.group(1)):
         is_target_reg_addr = False
         # Ensure the instruction is not an alias of movea/adda/suba by checking the target reg
-        #if match_reg_target := (REG_AS_TARGET_DOUBLE_OP_REGEX.match(line_A) or REG_AS_TARGET_SINGLE_OP_REGEX.match(line_A)):
-        if reg_used := cached_reg_used_as_target(line_A):
-            if reg_used.startswith(("%a","%sp")):
+        if reg_used_as_target := cached_reg_used_as_target(line_A):
+            if reg_used_as_target.startswith(("%a","%sp")):
                 is_target_reg_addr = True
         if not is_target_reg_addr:
             matchB = re_match(r'^\s*(scc|scs|seq|sf|sge|sgt|shi|shs|sle|slo|sls|slt|smi|sne|spl|st|svc|svs)(\.b)?\s+(%d[0-7])', line_B)
@@ -7165,13 +7331,12 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                 is_dN_source = False
                 is_dN_target = False
                 # Check if dN is used as source operand or in any indirection (in both source and target) operand
-                #if REG_AS_SOURCE_OR_INDIRECT_USE_REGEX.search(line_A):
                 if regs_list := cached_regs_used_as_source_or_indirect(line_A):
                     if dN in regs_list:
                         is_dN_source = True
                 if not is_dN_source:
                     # Check if dN is used as target
-                    if reg_used and dN == reg_used:
+                    if reg_used_as_target and dN == reg_used_as_target:
                         is_dN_target = True
                 # Everything ok?
                 if not is_dN_source and not is_dN_target:
@@ -8030,13 +8195,13 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
         matchA = re_match(r'^(\s*)moveq(\.l)?(\s+)#0,\s*(%d[0-7])', line_A)
         if matchA:
             dN = matchA.group(4)
-            matchB = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%d[0-7])', line_B)
+            matchB = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%d[0-7])', line_B)
             if matchB and dN == matchB.group(5):
                 symbol_or_mem_1_full = ''.join(matchB.group(i) for i in range(1, 5) if matchB.group(i))
                 matchC = re_match(r'^\s*(add|sub)\.l\s+(%d[0-7]),\s*(%d[0-7])', line_C)
                 if matchC and dN == matchC.group(2) and dN == matchC.group(3):
                     alu = matchC.group(1)
-                    matchD = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_D)
+                    matchD = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_D)
                     if matchD:
                         symbol_or_mem_2_full = ''.join(matchD.group(i) for i in range(1, 5) if matchD.group(i))
                         aN = matchD.group(5)
@@ -8071,7 +8236,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                 if matchC:
                     disp2 = matchC.group(1)
                     aN = matchC.group(2)
-                    matchD = re_match(r'^\s*(add|adda|sub|suba)\.l\s+#(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_D)
+                    matchD = re_match(r'^\s*(add|adda|sub|suba)\.l\s+#(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_D)
                     if matchD and aN == matchD.group(6) and isValue(matchD.group(2)):
                         alu = matchD.group(1)
                         symbol_or_mem_full = ''.join(matchD.group(i) for i in range(2, 6) if matchD.group(i))
@@ -8099,7 +8264,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
         matchA = re_match(r'^(\s*)moveq(\.[wl])?(\s+)#0,\s*(%d[0-7])', line_A)
         if matchA:
             dN = matchA.group(4)
-            matchB = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%d[0-7])', line_B)
+            matchB = re_match(r'^\s*move\.w\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%d[0-7])', line_B)
             if matchB and dN == matchB.group(5):
                 symbol_or_mem_full = ''.join(matchB.group(i) for i in range(1, 5) if matchB.group(i))
                 matchC = re_match(r'^\s*add\.([wl])\s+(%d[0-7]),\s*(%d[0-7])', line_C)
@@ -8185,15 +8350,27 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                 s = 'w'
                                 size_deducted = True
                             elif instr in {'bchg','bclr','bset','btst'}:
-                                if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                    val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                src_op = match_bit_instr.group(3)
+                                # We know destination is a data reg then it spans to all the 32 bits:
+                                # bit_instr  #imm,dN
+                                # So let's analyze what bit is affecting
+                                if src_op.startswith('#'):
+                                    imm = src_op[1:] # removes the '#'
+                                    val = parseConstantUnsigned(imm)
+                                    # 0..7 are positions on lower byte
                                     if val < 8:
                                         s = 'b'
+                                    # 8..15 are positions on lower word
                                     elif val < 16:
                                         s = 'w' 
+                                    # positions to higher word
                                     else:
                                         s = 'l'
-                                    size_deducted = True
+                                # If source operand is not an immediate then assume it affects the highest bit
+                                else:
+                                    s = 'l'
+                                size_deducted = True
                         # Same instruction size
                         if s == s_tst:
                             optimized_lines = [line_A, line_B, line_D]
@@ -8215,23 +8392,23 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                 line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                # label_or_disp[+-N](aN/SP/PC)
-                                if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                # label_or_disp[+-*N](aN/SP/PC)
+                                if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                     label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                     label_or_disp_updated = label_or_disp
-                                    if isValue(label_or_disp):
-                                        disp = parseConstantSigned(label_or_disp, 16)
+                                    if isValue(match_ea.group(1)):
+                                        disp = evaluate_instr_math_expression(label_or_disp)
                                         add_disp_offset = 3 if s_tst == 'b' else 2
                                         label_or_disp_updated = str(disp + add_disp_offset)
                                     ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                     line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                     label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                     label_or_disp_updated = label_or_disp
-                                    if isValue(label_or_disp):
-                                        disp = parseConstantSigned(label_or_disp, 8)
+                                    if isValue(match_ea.group(1)):
+                                        disp = evaluate_instr_math_expression(label_or_disp)
                                         add_disp_offset = 3 if s_tst == 'b' else 2
                                         label_or_disp_updated = str(disp + add_disp_offset)
                                     aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -8279,15 +8456,27 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                     s = 'w'
                                     size_deducted = True
                                 elif instr in {'bchg','bclr','bset','btst'}:
-                                    if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                        val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                                    match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                                    src_op = match_bit_instr.group(3)
+                                    # We know destination is a data reg then it spans to all the 32 bits:
+                                    # bit_instr  #imm,dN
+                                    # So let's analyze what bit is affecting
+                                    if src_op.startswith('#'):
+                                        imm = src_op[1:] # removes the '#'
+                                        val = parseConstantUnsigned(imm)
+                                        # 0..7 are positions on lower byte
                                         if val < 8:
                                             s = 'b'
+                                        # 8..15 are positions on lower word
                                         elif val < 16:
                                             s = 'w' 
+                                        # positions to higher word
                                         else:
                                             s = 'l'
-                                        size_deducted = True
+                                    # If source operand is not an immediate then assume it affects the highest bit
+                                    else:
+                                        s = 'l'
+                                    size_deducted = True
                             # Same instruction size
                             if s == s_tst:
                                 # Re order lines
@@ -8310,23 +8499,23 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                 if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                     line_A_opt = line_A.replace(s, s_tst, 1)
 
-                                    # label_or_disp[+-N](aN/SP/PC)
-                                    if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                                    # label_or_disp[+-*N](aN/SP/PC)
+                                    if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                         label_or_disp_updated = label_or_disp
-                                        if isValue(label_or_disp):
-                                            disp = parseConstantSigned(label_or_disp, 16)
+                                        if isValue(match_ea.group(1)):
+                                            disp = evaluate_instr_math_expression(label_or_disp)
                                             add_disp_offset = 3 if s_tst == 'b' else 2
                                             label_or_disp_updated = str(disp + add_disp_offset)
                                         ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                         line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                                    # label_or_disp[+-N](aN/SP/PC,xN.s)
-                                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                                    # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                         label_or_disp_updated = label_or_disp
-                                        if isValue(label_or_disp):
-                                            disp = parseConstantSigned(label_or_disp, 8)
+                                        if isValue(match_ea.group(1)):
+                                            disp = evaluate_instr_math_expression(label_or_disp)
                                             add_disp_offset = 3 if s_tst == 'b' else 2
                                             label_or_disp_updated = str(disp + add_disp_offset)
                                         aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -9237,7 +9426,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
         # sub*.[wl]  #2,sp                             move.w     symbol_or_mem[+-M],-4(sp)
         # move.w     symbol_or_mem[+-M],-(sp)          subq.w     #6,sp
         # sub*.[wl]  #2,sp
-        push_word_symbol_into_sp = r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)'
+        push_word_symbol_into_sp = r'^(\s*)move\.w(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*-\(%sp\)'
         matchA = re_match(push_word_symbol_into_sp, line_A)
         if matchA:
             subtract_2_from_sp = r'^\s*(sub|suba|subq)\.[wl]\s+#2,\s*%sp'
@@ -9269,7 +9458,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
             if mask == 65535:
                 matchB = re_match(r'^\s*add\.l\s+(%d[0-7]),\s*(%d[0-7])', line_B)
                 if matchB and dN == matchB.group(1) and dN == matchB.group(2):
-                    matchC = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_C)
+                    matchC = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_C)
                     if matchC:
                         symbol_or_mem_full = ''.join(matchC.group(i) for i in range(1, 5) if matchC.group(i))
                         aN = matchC.group(5)
@@ -10606,15 +10795,27 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                             s = 'w'
                             size_deducted = True
                         elif instr in {'bchg','bclr','bset','btst'}:
-                            if match_bit_imm_op := bit_operation_imm_over_ea_pattern.match(line_A):
-                                val = parseConstantUnsigned(match_bit_imm_op.group(3))
+                            match_bit_instr = bit_operation_over_ea_pattern.match(line_A)
+                            src_op = match_bit_instr.group(3)
+                            # We know destination is a data reg then it spans to all the 32 bits:
+                            # bit_instr  #imm,dN
+                            # So let's analyze what bit is affecting
+                            if src_op.startswith('#'):
+                                imm = src_op[1:] # removes the '#'
+                                val = parseConstantUnsigned(imm)
+                                # 0..7 are positions on lower byte
                                 if val < 8:
                                     s = 'b'
+                                # 8..15 are positions on lower word
                                 elif val < 16:
                                     s = 'w' 
+                                # positions to higher word
                                 else:
                                     s = 'l'
-                                size_deducted = True
+                            # If source operand is not an immediate then assume it affects the highest bit
+                            else:
+                                s = 'l'
+                            size_deducted = True
                     # Same instruction size
                     if s == s_tst:
                         optimized_lines = [line_A, line_C]
@@ -10636,23 +10837,23 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                         if is_replacement_valid and (s_tst != 'b' or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                             line_A_opt = line_A.replace(s, s_tst, 1)
 
-                            # label_or_disp[+-N](aN/SP/PC)
-                            if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                            # label_or_disp[+-*N](aN/SP/PC)
+                            if match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                                 label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                 label_or_disp_updated = label_or_disp
-                                if isValue(label_or_disp):
-                                    disp = parseConstantSigned(label_or_disp, 16)
+                                if isValue(match_ea.group(1)):
+                                    disp = evaluate_instr_math_expression(label_or_disp)
                                     add_disp_offset = 3 if s_tst == 'b' else 2
                                     label_or_disp_updated = str(disp + add_disp_offset)
                                 ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
                                 line_A_opt = line_A_opt.replace(ea, ea_adjusted, 1)
 
-                            # label_or_disp[+-N](aN/SP/PC,xN.s)
-                            elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                            # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                            elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                                 label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                                 label_or_disp_updated = label_or_disp
-                                if isValue(label_or_disp):
-                                    disp = parseConstantSigned(label_or_disp, 8)
+                                if isValue(match_ea.group(1)):
+                                    disp = evaluate_instr_math_expression(label_or_disp)
                                     add_disp_offset = 3 if s_tst == 'b' else 2
                                     label_or_disp_updated = str(disp + add_disp_offset)
                                 aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
@@ -10717,7 +10918,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
     # move.[wl]  aN,dN                     bCC     label
     # bCC        label                     move.l  dN,aN
     # Ensure aN is not used after the label definition, or overwritten/cleared after the label definition.
-    matchA = re_match(r'^(\s*)(move|movea)\.l(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_A)
+    matchA = re_match(r'^(\s*)(move|movea)\.l(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_A)
     if matchA:
         aN = matchA.group(8)
         matchB = re_match(r'^\s*move\.[wl]\s+(%a[0-7]),\s*(%d[0-7])', line_B)
@@ -10725,7 +10926,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
             dN = matchB.group(2)
             matchC = CONDITIONAL_CONTROL_FLOW_REGEX.match(line_C)
             if matchC:
-                label = matchC.group(2)
+                label = matchC.group(1)
                 reg_aN_used_after_lbl_def = is_reg_used_before_overwritten_cleared_after_label_definition(aN, i_line, lines, modified_lines, label, 3)                    
                 if not reg_aN_used_after_lbl_def:
                     symbol_or_mem_full = ''.join(matchA.group(i) for i in range(4, 8) if matchA.group(i))
@@ -11299,7 +11500,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
             alu = matchA.group(2)
             dM = matchA.group(4)
             dN = matchA.group(5)
-            matchB = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_B)
+            matchB = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_B)
             if matchB:
                 symbol_or_mem_full = ''.join(matchB.group(i) for i in range(1, 5) if matchB.group(i))
                 aN = matchB.group(5)
@@ -11327,7 +11528,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
             alu = matchA.group(2)
             dM = matchA.group(4)
             dN = matchA.group(5)
-            matchB = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_B)
+            matchB = re_match(r'^\s*lea\s+(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])', line_B)
             if matchB:
                 symbol_or_mem_full = ''.join(matchB.group(i) for i in range(1, 5) if matchB.group(i))
                 aN = matchB.group(5)
@@ -12384,7 +12585,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
     # pointing to RAM (not memory-mapped I/O).
     if USE_TAS_ON_MAPPED_IO_MEMORY_OPTIMIZATION:
 
-        matchA = re_match(r'^(\s*)bset(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(#?-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$', line_A)
+        matchA = re_match(r'^(\s*)bset(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(#?-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$', line_A)
         if matchA:
 
             symbol_or_mem = ''.join(matchA.group(i) for i in range(5, 9) if matchA.group(i))
@@ -12851,9 +13052,9 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                 return (optimized_lines, 2)
 
         # Calculates offset indexes for accessing arrays.
-        # lea     symbol_or_mem,aN    ->   move.l  *,aN                      ; Saves [6,8] cycles.
-        # add.l   *,aN                     lea     symbol_or_mem(aN),aN
-        matchA = re_match(r'^(\s*)lea(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)', line_A)
+        # lea     symbol_or_mem[+-*N],aN    ->   move.l  *,aN                      ; Saves [6,8] cycles.
+        # add.l   *,aN                           lea     symbol_or_mem(aN),aN
+        matchA = re_match(r'^(\s*)lea(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)', line_A)
         if matchA:
             symbol_or_mem_full = ''.join(matchA.group(i) for i in range(3, 7) if matchA.group(i))
             aN = matchA.group(7)
@@ -13645,7 +13846,6 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
     #                                       move.s  <ea_2>,[-](aN)
     # Needs a free aN address register.
     # Ensure aN is not used in the <ea>.
-# acá: this makes initial tank in Metal Slug project to appear at the bottom of the screen.
     matchA = move_ea_into_symbol_pattern.match(line_A)
     if matchA:
         s_A = matchA.group(2)
@@ -13710,7 +13910,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
     # add/sub.s   symbol_or_mem,dM          add/sub.s  dP,dN
     #                                       add/sub.s  dP,dM
     # Needs free data register dP.
-    add_mem_value_to_dn_pattern = r'^(\s*)(add|sub)\.([bwl])(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%d[0-7])'
+    add_mem_value_to_dn_pattern = r'^(\s*)(add|sub)\.([bwl])(\s+)(-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%d[0-7])'
     matchA = re_match(add_mem_value_to_dn_pattern, line_A)
     if matchA:
         alu_1, s_A, dN = matchA.group(2, 3, 9)
@@ -13908,22 +14108,22 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     # (aN/SP/PC,xN.s)
                     elif matchA.group(7):
                         ea_adjusted = "1" + ea
-                    # label_or_disp[+-N](aN/SP/PC)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                    # label_or_disp[+-*N](aN/SP/PC)
+                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                         label_or_disp_updated = label_or_disp
-                        if isValue(label_or_disp):
-                            disp = parseConstantSigned(label_or_disp, 16)
+                        if isValue(match_ea.group(1)):
+                            disp = evaluate_instr_math_expression(label_or_disp)
                             label_or_disp_updated = str(disp + 1)
                         else:
                             label_or_disp_updated += "1"
                         ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
-                    # label_or_disp[+-N](aN/SP/PC,xN.s)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                    # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                         label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
                         label_or_disp_updated = label_or_disp
-                        if isValue(label_or_disp):
-                            disp = parseConstantSigned(label_or_disp, 8)
+                        if isValue(match_ea.group(1)):
+                            disp = evaluate_instr_math_expression(label_or_disp)
                             label_or_disp_updated = str(disp + 1)
                         else:
                             label_or_disp_updated += "1"
@@ -14011,7 +14211,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             xN = matchA.group(3)
             matchB = move_w_0_to_stack_by_pushing_pattern.match(line_B)
             if matchB:
-                zeroed_regs = find_regs_holding_zero(i_line, lines, modified_lines, 0)
+                zeroed_regs = find_regs_holding_zero(i_line, lines, modified_lines, 2)
                 if len(zeroed_regs) > 0:
                     xM = zeroed_regs[0]
                     optimized_lines = [
@@ -14636,7 +14836,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             matchB_pea_0 = pea_0wl_pattern.match(line_B)
             if matchB_clr or matchB_pea_0:
                 # Search for regs holding 0
-                regs_holding_zero = find_regs_holding_zero(i_line, lines, modified_lines, 1)
+                regs_holding_zero = find_regs_holding_zero(i_line, lines, modified_lines, 2)
 
                 # Found 1 reg holding 0
                 if len(regs_holding_zero) >= 1:
@@ -15198,11 +15398,11 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     # (aN/SP/PC,xN.s)
                     elif matchA.group(7):
                         is_ea_ok = True
-                    # label_or_disp[+-N](aN/SP/PC)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                    # label_or_disp[+-*N](aN/SP/PC)
+                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
                         is_ea_ok = True
-                    # label_or_disp[+-N](aN/SP/PC,xN.s)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                    # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
                         is_ea_ok = True
 
                     if is_ea_ok:
@@ -15716,13 +15916,42 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
 
     return (None, 0)
 
+# lea symbol_or_mem[.wl][-+*N][.bwl],aN
+# move[a].[wl] #symbol_or_mem[.wl][-+*N][.bwl],aN
 lea_move_symbol_or_mem_into_an_pattern = re.compile(
-    r'^(\s*)(lea|move|movea)(\.[wl])?(\s+)(#?-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])'
+    r'^(\s*)(lea|movea?)(\.[wl])?(\s+)(#?-?[0-9a-zA-Z_\.]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7])\s*(?:;.*)?$'
 )
+
+ADDRESS_REGS_A0_A6 = [f'%a{i}' for i in range(7)]  # %a0 .. %a6
+
+re_addsub_aN_dict = {
+    aN: re.compile(
+        r'^\s*(adda?|addq|suba?|subq)(?:\.[bwl])?\s+#(-?\d+)\s*,\s*' + aN
+    )
+    for aN in ADDRESS_REGS_A0_A6
+}
+
+re_lea_aN_dict = {
+    aN: re.compile(
+        r'^\s*lea\s+(-?\d+)\(' + aN + r'\),\s*' + aN
+    )
+    for aN in ADDRESS_REGS_A0_A6
+}
+
+re_pre_decr_aN_dict = {
+    aN: re.compile(r'-\(' + aN + r'\)')
+    for aN in ADDRESS_REGS_A0_A6
+}
+
+re_post_incr_aN_dict = {
+    aN: re.compile(r'\(' + aN + r'\)\+')
+    for aN in ADDRESS_REGS_A0_A6
+}
 
 def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], line_number_map: dict[int, int]) -> int:
     """
-    Iterates over increasing batches of multiple lines and try to exploit the offset between symbols loaded into aN.
+    Iterates over increasing batches of multiple lines and try to exploit the offset between symbols loaded into aN,
+    so we can re use aN and just add or subtract an offset.
     """
 
     if len(mem_addr_by_symbolName_dict) == 0:
@@ -15787,9 +16016,10 @@ def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolN
         # ... N instructions ...           ... N instructions ...
         # lea  symbol_or_mem_2,aM          lea  symbol_or_mem_2-symbol_or_mem_1(aN),aM
         # Where aN can be aM.
-        # The lea instr can be:  move.[wl] #symbol_or_mem,aN
+        # The lea instr can be:  move[a].[wl] #symbol_or_mem,aN
         # Only if -32768 <= (symbol_or_mem_1 - symbol_or_mem_2) <= 32767.
-        # Only if N inner instructions do not branch, nor function exit, nor overriding aN.
+        # Only if N inner instructions do not branch, nor function exit, nor overriding aN with other value.
+        # Keep track of increments or decrements made over aN.
         aN = ''
 
         # match_top only depends on window_start_idx, so compute it once.
@@ -15802,20 +16032,28 @@ def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolN
             # Remove the size if it ended up being part of the symbol
             if symbol_or_mem_1.endswith(('.l','.w','.b')):
                 symbol_or_mem_1 = symbol_or_mem_1[:-2]  # remove last 2 chars
+
             instr1_is_ok = False
+            # lea symbol or memory
             if instr1.startswith('lea'):
                 instr1_is_ok = True
             # if instruction is move/movea then we expect the occurrence of '#'
-            elif (instr1.startswith('move') and symbol_or_mem_1.startswith('#')):
-                instr1_is_ok = True
+            elif instr1.startswith('move') and symbol_or_mem_1.startswith('#'):
                 symbol_or_mem_1 = symbol_or_mem_1[1:]  # removes the initial '#'
+                instr1_is_ok = True
+
             aN = match_top.group(9)
 
-            # Precompute the evaluated address of the start symbol once
-            if instr1_is_ok and symbol_or_mem_1 in mem_addr_by_symbolName_dict:
-                mem_addr_1 = mem_addr_by_symbolName_dict[symbol_or_mem_1]
-                mem_value_1 = parseConstantUnsigned(mem_addr_1)
-                mem_value_1_eval_ops = evaluate_instr_math_expression(str(mem_value_1) + symbol_or_mem_1_ops)
+            if instr1_is_ok:
+                if isValue(symbol_or_mem_1):
+                    # Precompute the evaluated address of the starting memory
+                    mem_value_1 = parseConstantUnsigned(symbol_or_mem_1)
+                    mem_value_1_eval_ops = evaluate_instr_math_expression(str(mem_value_1) + symbol_or_mem_1_ops)
+                elif symbol_or_mem_1 in mem_addr_by_symbolName_dict:
+                    # Precompute the evaluated address of the starting symbol
+                    mem_addr_1 = mem_addr_by_symbolName_dict[symbol_or_mem_1]
+                    mem_value_1 = parseConstantUnsigned(mem_addr_1)
+                    mem_value_1_eval_ops = evaluate_instr_math_expression(str(mem_value_1) + symbol_or_mem_1_ops)
 
         if mem_value_1_eval_ops is None:
             # Nothing exploitable can come from this start line, so skip the whole inner scan
@@ -15827,8 +16065,7 @@ def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolN
         # Each iteration adds exactly one new interior line (at window_end_idx - 1),
         # so inline asm tracking and the branch/exit/overwrite scan are O(1) per span.
         ends_inside_inline_asm = False
-        any_branching_or_exit = False
-        aN_overwritten = False
+        aN_offset_accum = 0
 
         while (window_span < SYMBOL_OR_MEM_LOAD_BY_OFFSET_WINDOW_MAX_SIZE) and (window_start_idx + window_span) < len(lines):
 
@@ -15851,22 +16088,82 @@ def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolN
                     elif line_X.startswith("#NO_APP"):
                         ends_inside_inline_asm = False
 
-                # Check no branching nor exit function is used by any of the remaining lines
+                # Check no branching neither an exit function is used by any of the remaining lines
                 if (
                     CONDITIONAL_CONTROL_FLOW_REGEX.match(line_X) or CONDITIONAL_DBCC_FLOW_REGEX.match(line_X) or 
                     UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line_X) or FUNCTION_EXIT_REGEX.match(line_X) or
                     FUNCTION_DECLARATION_REGEX.match(line_X) or FUNCTION_SIZE_CALCULATION_REGEX.match(line_X)
                 ):
-                    any_branching_or_exit = True
+                    aN_offset_accum = 0
+                    break  # stop growing this window
 
-                if match := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line_X):
-                    if aN == match.group(6):
-                        aN_overwritten = True
+                # Accumulate the offsets applied to aN.
+                # Cases:
+                #   add*/sub* #imm,aN
+                #   lea disp(aN),aN
+                #   -(aN) or (aN)+ used as a source or destination register
 
-            # A branch / exit / aN overwrite anywhere inside the window poisons
-            # every strictly larger span too, so stop growing this window.
-            if any_branching_or_exit or aN_overwritten:
-                break
+                # Case 1: add*/sub* #imm,aN
+                if match_addsub := re_addsub_aN_dict[aN].match(line_X):
+                    offset = parseConstantSigned(match_addsub.group(2), 32)
+                    if match_addsub.group(1).startswith('sub'):
+                        offset = -offset
+                    aN_offset_accum += offset
+                    continue
+
+                # Case 2: lea disp(aN),aN
+                elif match_lea := re_lea_aN_dict[aN].match(line_X):
+                    offset = int(match_lea.group(1))
+                    if offset != 0:
+                        aN_offset_accum += offset
+                    continue
+
+                # Case 3: -(aN) or (aN)+ used as a source or destination register
+                elif re_pre_decr_aN_dict[aN].search(line_X) or re_post_incr_aN_dict[aN].search(line_X):
+                    # Check for the instruction size
+                    match_instr = INSTRUCTION_WITH_SIZE_REGEX.match(line_X)
+                    offset = 0
+                    if match_instr:
+                        s = match_instr.group(2)  # size comes in format '.s'
+                        if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
+                            match_bit_instr = bit_operation_over_ea_pattern.match(line_X)
+                            src_op = match_bit_instr.group(3)
+                            dst_op = match_bit_instr.group(4)
+                            # if destination is memory then it affects only the first byte
+                            # bit_instr  *,<ea>
+                            if not dst_op.startswith('%d'):
+                                offset = 1
+                            # if destination is a data reg then it spans to all the 32 bits
+                            # bit_instr  #imm,dN
+                            elif src_op.startswith('#'):
+                                offset = 4
+                        elif not s and match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
+                            offset = 1
+                        elif not s and match_instr.group(1) == 'tas':
+                            offset = 1
+                        elif not s and match_instr.group(1) in {'muls','mulu','divs','divu','swap'}:
+                            offset = 2
+                        elif s:
+                            if s == '.b':
+                                offset = 1
+                            elif s == '.w':
+                                offset = 2
+                            elif s == '.l':
+                                offset = 4
+
+                    if re_pre_decr_aN_dict[aN].search(line_X):
+                        offset = -offset
+                    aN_offset_accum += offset
+                    continue
+
+                if reg_used_as_target := cached_reg_used_as_target(line_X):
+                    if aN == reg_used_as_target:
+                        aN_offset_accum = 0
+                        break  # stop growing this window
+                if match_over := REG_OVERWRITTEN_OR_CLEARED_REGEX.match(line_X):
+                    if aN == match_over.group(6):  # reg being overwritten or cleared
+                        aN_offset_accum = 0
+                        break  # stop growing this window
 
             if OPTIMIZE_INLINE_ASM_BLOCKS:
                 if line_end.endswith(SKIP_OPTIMIZATION_FLAG):
@@ -15886,10 +16183,10 @@ def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolN
                 if symbol_or_mem_2.endswith(('.l','.w','.b')):
                     symbol_or_mem_2 = symbol_or_mem_2[:-2]  # remove last 2 chars
                 instr2_is_ok = False
-                if instr2.startswith('lea'):
+                if instr2 == 'lea':
                     instr2_is_ok = True
                 # if instruction is move/movea then we expect the occurrence of '#'
-                elif (instr2.startswith('move') and symbol_or_mem_2.startswith('#')):
+                elif instr2 in {'move','movea'} and symbol_or_mem_2.startswith('#'):
                     instr2_is_ok = True
                     symbol_or_mem_2 = symbol_or_mem_2[1:]  # removes the initial '#'
                 aM = match_end.group(9)
@@ -15902,9 +16199,10 @@ def optimizeMultiLines_SymbolOrMemByOffset(lines: list[str], mem_addr_by_symbolN
                     # Evaluate with additional operands
                     mem_value_2_eval_ops = evaluate_instr_math_expression(str(mem_value_2) + symbol_or_mem_2_ops)
                     diff = (mem_value_2_eval_ops & 0xFFFFFFFF) - (mem_value_1_eval_ops & 0xFFFFFFFF)
+                    diff -= aN_offset_accum
                     if -32768 <= diff <= 32767:
                         opt_line = ""
-                        # If diff is 0 then we'll directly copy aN into aM
+                        # If diff is 0 then we just copy aN into aM
                         if diff == 0:
                             opt_line = f'{match_top.group(1)}move.l{match_top.group(4)}{aN},{aM}'
                         else:
@@ -16061,11 +16359,11 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     ############################################################################
 
     # cmp.s  #0,dN     ->    tst.s    dN         ; Saves [4,10] cycles.
-    match = re_match(r'^(\s*)(cmp|cmpi)\.([bwl])(\s+)#0,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)cmpi?\.([bwl])(\s+)#0,\s*(%d[0-7])', line)
     if match:
-        s = match.group(3)
-        dN = match.group(5)
-        optimized_line = f'{match.group(1)}tst.{s}{match.group(4)}{dN}'
+        s = match.group(2)
+        dN = match.group(4)
+        optimized_line = f'{match.group(1)}tst.{s}{match.group(3)}{dN}'
         return ([optimized_line], True)
 
     # If 1 <= abs(val) <= 8
@@ -16073,20 +16371,20 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     #                        (subq if val > 0, addq if val < 0)
     # Ensure dN is not used anymore or cleared/overwritten before use.
 # acá: this breaks sprites in Metal Slug project. Likely there is a multiline pattern that is buggy.
-    match = re_match(r'^(\s*)(cmp|cmpi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)cmpi?\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        val = parseConstantSigned(match.group(5), 32)
+        val = parseConstantSigned(match.group(4), 32)
         if 1 <= abs(val) <= 8:
-            s = match.group(3)
-            dN = match.group(6)
+            s = match.group(2)
+            dN = match.group(5)
             if not is_reg_used_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 0):
                 instr = "subq" if val > 0 else "addq"
-                optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{abs(val)},{dN}'
+                optimized_line = f'{match.group(1)}{instr}.{s}{match.group(3)}#{abs(val)},{dN}'
                 return ([optimized_line], True)
 
     # cmp.[wl]  #0,aN     ->    move.s   aN,dM        ; Saves [6,10] cycles.
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(cmp|cmpa)\.([wl])(\s+)#0,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)cmpa?\.([wl])(\s+)#0,\s*(%a[0-7]|%sp)', line)
     if match:
         dM = find_free_after_use_DATA_regs([], i_line, lines, modified_lines)[0]
         is_dM_free_after_use = True
@@ -16094,8 +16392,8 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
             is_dM_free_after_use = False
             dM = find_unused_DATA_regs([], i_line, lines, modified_lines)[0]
         if dM is not None:
-            aN = match.group(5)
-            optimized_line = f'{match.group(1)}move.l{match.group(4)}{aN},{dM}'
+            aN = match.group(4)
+            optimized_line = f'{match.group(1)}move.l{match.group(3)}{aN},{dM}'
             if is_dM_free_after_use:
                 return ([optimized_line], True)
             elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
@@ -16105,11 +16403,11 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # cmp.l  #val,<ea>   ->    moveq    #val,dM      ; Saves 4 cycles.
     #                          cmp.l    dM,<ea>
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(cmp|cmpi)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
+    match = re_match(r'^(\s*)cmpi?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
     if match:
-        val = parseConstantSigned(match.group(4), 32)
+        val = parseConstantSigned(match.group(3), 32)
         if -128 <= val <= 127:
-            ea = match.group(5)
+            ea = match.group(4)
             regs_from_ea = extract_all_regs_from_ea(ea)
             dM = find_free_after_use_DATA_regs(regs_from_ea, i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -16118,8 +16416,8 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 dM = find_unused_DATA_regs(regs_from_ea, i_line, lines, modified_lines)[0]
             if dM is not None:
                 optimized_lines = [
-                    f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                    f'{match.group(1)}cmp.l{match.group(3)}{dM},{ea}'
+                    f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                    f'{match.group(1)}cmp.l{match.group(2)}{dM},{ea}'
                 ]
                 if is_dM_free_after_use:
                     return (optimized_lines, True)
@@ -16130,15 +16428,15 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # cmp.s  #val,aN   ->    subq/addq.s   #abs(val),aN      ; Saves [4,6] cycles. Leaves aN different.
     #                        (subq if val > 0, addq if val < 0)
     # Only if aN is not used anymore until is overwritten or cleared.
-    match = re_match(r'^(\s*)(cmp|cmpi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)cmpi?\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        val = parseConstantSigned(match.group(5), 32)
+        val = parseConstantSigned(match.group(4), 32)
         if 1 <= abs(val) <= 8:
-            s = match.group(3)
-            aN = match.group(6)
+            s = match.group(2)
+            aN = match.group(5)
             if not is_reg_used_before_overwritten_or_cleared_afterwards(aN, i_line, lines, modified_lines, 0):
                 instr = "subq" if val > 0 else "addq"
-                optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{abs(val)},{aN}'
+                optimized_line = f'{match.group(1)}{instr}.{s}{match.group(3)}#{abs(val)},{aN}'
                 return ([optimized_line], True)
 
     ############################################################################
@@ -16296,13 +16594,13 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
     # Move long val to aN when -32767 <= val <= 32767, but val != 0.
     # move.l   #val,aN    ->   movea.w   #val,aN   ; Saves 4 cycles.
-    match = re_match(r'^(\s*)(move|movea)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)movea?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        val = parseConstantUnsigned(match.group(4))
+        val = parseConstantUnsigned(match.group(3))
         if 0 < val <= 65535:
-            val_str = match.group(4)
-            aN = match.group(5)
-            optimized_line = f'{match.group(1)}movea.w{match.group(3)}#{val_str},{aN}'
+            val_str = match.group(3)
+            aN = match.group(4)
+            optimized_line = f'{match.group(1)}movea.w{match.group(2)}#{val_str},{aN}'
             return ([optimized_line], True)
 
     # Push constant val into sp.
@@ -16319,7 +16617,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # Push memory address into sp.
     # move.l   #symbol_or_mem,-(sp)   ->   pea   symbol_or_mem   ; Saves 8 cycles.
     # Examples for symbol_or_mem: #-520158600[.bwl][+-N], #0xE0FF8002[.bwl][+-N], #symbolName[.bwl][+-N]
-    match = re_match(r'^(\s*)move\.l(\s+)#(-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?,\s*-\(%sp\)', line)
+    match = re_match(r'^(\s*)move\.l(\s+)#(-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?,\s*-\(%sp\)', line)
     if match:
         symbol_or_mem = ''.join(match.group(i) for i in range(3, 7) if match.group(i))
         optimized_line = f'{match.group(1)}pea{match.group(2)}{symbol_or_mem}'
@@ -16330,12 +16628,11 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     #                           move.l   dM,<ea>
     # Needs a free data register dM.
     # Only if NOT in the last pass: if val == 0 and <ea> is a register then skip it so we can leave the moveq #0,dM for other patterns.
-    match = re_match(r'^(\s*)(move|movea)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
+    match = re_match(r'^(\s*)movea?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
     if match:
-        instr = match.group(2)
-        val = parseConstantSigned(match.group(4), 32)
+        val = parseConstantSigned(match.group(3), 32)
         if -128 <= val <= 127:
-            ea = match.group(5)
+            ea = match.group(4)
             regs_from_ea = extract_all_regs_from_ea(ea)
             on_last_pass = current_pass == NUM_PASSES
             # Only if NOT in the last pass:
@@ -16350,8 +16647,8 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                     dM = find_unused_DATA_regs(regs_from_ea, i_line, lines, modified_lines)[0]
                 if dM is not None:
                     optimized_lines = [
-                        f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                        f'{match.group(1)}{instr}.l{match.group(3)}{dM},{ea}'
+                        f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                        f'{match.group(1)}move.l{match.group(2)}{dM},{ea}'
                     ]
                     if is_dM_free_after_use:
                         return (optimized_lines, True)
@@ -16439,10 +16736,10 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 optimized_line = f'{match.group(1)}move.{s}{match.group(3)}{xN},{disp}({aN},{xM_indirection})'
                 return ([optimized_line], True)
 
-    match = re_match(r'^(\s*)(and|andi)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)andi?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        val = parseConstantUnsigned(match.group(4))
-        dN = match.group(5)
+        val = parseConstantUnsigned(match.group(3))
+        dN = match.group(4)
 
         # Keep lower byte with mask 0xFF (255).
         # and.l   #255,dN      ->     moveq   #0,dM      ; Saves 4 cycles.
@@ -16458,9 +16755,9 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 dM = find_unused_DATA_regs([dN], i_line, lines, modified_lines)[0]
             if dM is not None:
                 optimized_lines = [
-                    f'{match.group(1)}moveq{match.group(3)}#0,{dM}',
-                    f'{match.group(1)}move.b{match.group(3)}{dN},{dM}',
-                    f'{match.group(1)}move.l{match.group(3)}{dM},{dN}'
+                    f'{match.group(1)}moveq{match.group(2)}#0,{dM}',
+                    f'{match.group(1)}move.b{match.group(2)}{dN},{dM}',
+                    f'{match.group(1)}move.l{match.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
                     return (optimized_lines, True)
@@ -16473,27 +16770,27 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         #                             swap   dN
         if val == 65535:
             optimized_lines = [
-                f'{match.group(1)}swap{match.group(3)}{dN}',
-                f'{match.group(1)}clr.w{match.group(3)}{dN}',
-                f'{match.group(1)}swap{match.group(3)}{dN}'
+                f'{match.group(1)}swap{match.group(2)}{dN}',
+                f'{match.group(1)}clr.w{match.group(2)}{dN}',
+                f'{match.group(1)}swap{match.group(2)}{dN}'
             ]
             return (optimized_lines, True)
 
         # Clear lower word with mask 0xFFFF0000 (-65536)
         # and.l   #-65536,dN   ->     clr.w  dN          ; Saves 12 cycles
         if val == 0xffff0000:  # use this due to unsigned parsing of val
-            optimized_line = f'{match.group(1)}clr.w{match.group(3)}{dN}'
+            optimized_line = f'{match.group(1)}clr.w{match.group(2)}{dN}'
             return ([optimized_line], True)
 
     # If -128 <= val <= 127
     # and.l  #val,<ea>   ->    moveq    #val,dM      ; Saves 4 cycles.
     #                          and.l    dM,<ea>
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(and|andi)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
+    match = re_match(r'^(\s*)andi?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(.+?)\s*(?:;.*)?$', line)
     if match:
-        val = parseConstantSigned(match.group(4), 32)
+        val = parseConstantSigned(match.group(3), 32)
         if -128 <= val <= 127:
-            ea = match.group(5)
+            ea = match.group(4)
             regs_from_ea = extract_all_regs_from_ea(ea)
             dM = find_free_after_use_DATA_regs(regs_from_ea, i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -16502,8 +16799,8 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 dM = find_unused_DATA_regs(regs_from_ea, i_line, lines, modified_lines)[0]
             if dM is not None:
                 optimized_lines = [
-                    f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                    f'{match.group(1)}and.l{match.group(3)}{dM},{ea}'
+                    f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                    f'{match.group(1)}and.l{match.group(2)}{dM},{ea}'
                 ]
                 if is_dM_free_after_use:
                     return (optimized_lines, True)
@@ -16514,11 +16811,11 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # and.[bwl]  #val,dN   ->   bclr.[bl]  #b,dN         ; Saves [2,4,12] cycles.
     # Where not(val) = 2^b (only 1 bit set and is at position b).
     # bclr bit position is 0 based.
-    match = re_match(r'^(\s*)(andi|and)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)andi?\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        s = match.group(3)
-        val = parseConstantUnsigned(match.group(5))
-        dN = match.group(6)
+        s = match.group(2)
+        val = parseConstantUnsigned(match.group(4))
+        dN = match.group(5)
         bit_to_clear = find_bclr_bit(val)
         if bit_to_clear is not None:
             s_bclr = 'l'
@@ -16526,7 +16823,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 s_bclr = 'b'
             # Check if the size of the instruction matches with the bit position we want to clear
             if (s == 'b' and bit_to_clear < 8) or (s == 'w' and 8 <= bit_to_clear < 16) or (s == 'l' and 16 <= bit_to_clear < 32):
-                optimized_line = f'{match.group(1)}bclr.{s_bclr}{match.group(4)}#{bit_to_clear},{dN}'
+                optimized_line = f'{match.group(1)}bclr.{s_bclr}{match.group(3)}#{bit_to_clear},{dN}'
                 return ([optimized_line], True)
 
     # Optimizations using TAS instruction are only safe if used on regular RAM and not on memory-mapped I/O 
@@ -16537,7 +16834,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         # bset[.bl]  #7,symbol_or_mem     ->    tas   symbol_or_mem         ; Saves 4 cycles. Status flags wrong.
         # symbol_or_mem must be address allowing read-modify-write transfer.
         # Gcc might add [+-N][.bwl]. Ie: ammoInventory+2
-        match = re_match(r'^(\s*)bset(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(#?-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?', line)
+        match = re_match(r'^(\s*)bset(\.[bl])?(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(#?-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$', line)
         if match:
             val = parseConstantUnsigned(match.group(4))
             if val == 7:
@@ -16605,10 +16902,10 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         return ([optimized_line], True)
 
     # move.l  #0,aN    ->    sub.l   aN,aN     ; Saves 4 cycles.
-    match = re_match(r'^(\s*)(move|movea)\.l(\s+)#0,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)movea?\.l(\s+)#0,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(4)
-        optimized_line = f'{match.group(1)}sub.l{match.group(3)}{aN},{aN}'
+        aN = match.group(3)
+        optimized_line = f'{match.group(1)}sub.l{match.group(2)}{aN},{aN}'
         return ([optimized_line], True)
 
     if USE_AGGRESSIVE_CLR_SP_OPTIMIZATION:
@@ -16782,10 +17079,10 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # sub*.l   #val,dN    ->   moveq     #val,dM    ; Saves [4,8] cycles.
     #                          sub.[wl]  dM,dN
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(sub|subi)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)subi?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        dN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        dN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if -128 <= val <= 127:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -16796,14 +17093,14 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 # dN used as word or byte
                 if is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 0, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
                     optimized_lines = [
-                        f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                        f'{match.group(1)}sub.w{match.group(3)}{dM},{dN}'
+                        f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                        f'{match.group(1)}sub.w{match.group(2)}{dM},{dN}'
                     ]
                 # dN used as long
                 else:
                     optimized_lines = [
-                        f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                        f'{match.group(1)}sub.l{match.group(3)}{dM},{dN}'
+                        f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                        f'{match.group(1)}sub.l{match.group(2)}{dM},{dN}'
                     ]
 
                 if is_dM_free_after_use:
@@ -16816,15 +17113,15 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # subi.w  #val,dN     ->   subq.w   #val,dN    ; Saves 4 cycles.
     # If -8 <= val <= -1:
     # subi.w  #val,dN     ->   addq.w   #-val,dN   ; Saves 4 cycles.
-    match = re_match(r'^(\s*)(sub|subi)\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
+    match = re_match(r'^(\s*)subi?\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
-        dN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        dN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if 1 <= val <= 8:
-            optimized_line = f'{match.group(1)}subq.w{match.group(3)}#{val},{dN}'
+            optimized_line = f'{match.group(1)}subq.w{match.group(2)}#{val},{dN}'
             return ([optimized_line], True)
         if -8 <= val <= -1:
-            optimized_line = f'{match.group(1)}addq.w{match.group(3)}#{-val},{dN}'
+            optimized_line = f'{match.group(1)}addq.w{match.group(2)}#{-val},{dN}'
             return ([optimized_line], True)
 
     ############################################################################
@@ -16853,28 +17150,28 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # If -32768 <= val <= 32767.
     # adda.l  #val,An     ->   adda.w   #val,An       ; Saves [4,8] cycles.
     # Take advantage of sign extension of the source. The final operation over An is always long.
-    match = re_match(r'^(\s*)(adda|add)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)adda?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        aN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if 1 <= val <= 8:
-            optimized_line = f'{match.group(1)}addq.w{match.group(3)}#{val},{aN}'
+            optimized_line = f'{match.group(1)}addq.w{match.group(2)}#{val},{aN}'
             return ([optimized_line], True)
         if -8 <= val <= -1:
-            optimized_line = f'{match.group(1)}subq.w{match.group(3)}#{-val},{aN}'
+            optimized_line = f'{match.group(1)}subq.w{match.group(2)}#{-val},{aN}'
             return ([optimized_line], True)
         if -32768 <= val <= 32767:
-            optimized_line = f'{match.group(1)}adda.w{match.group(3)}#{val},{aN}'
+            optimized_line = f'{match.group(1)}adda.w{match.group(2)}#{val},{aN}'
             return ([optimized_line], True)
 
     # If -128 <= val <= 127.
     # adda.l   #val,aN    ->   moveq     #val,dM      ; Saves 4 cycles.
     #                          adda.l    dM,aN
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(adda|add)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)adda?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        aN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if -128 <= val <= 127:
             dM = find_free_after_use_DATA_regs([], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -16883,8 +17180,8 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 dM = find_unused_DATA_regs([], i_line, lines, modified_lines)[0]
             if dM is not None:
                 optimized_lines = [
-                    f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                    f'{match.group(1)}adda.l{match.group(3)}{dM},{aN}'
+                    f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                    f'{match.group(1)}adda.l{match.group(2)}{dM},{aN}'
                 ]
                 if is_dM_free_after_use:
                     return (optimized_lines, True)
@@ -16898,45 +17195,45 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # adda.w  #val,An     ->   subq.w   #-val,An      ; Saves 4 cycles.
     # If (-32768 <= val <= -9) or (9 <= #val <= 32767):
     # adda.w  #val,An     ->   lea      val(An),An    ; Saves 4 cycles.
-    match = re_match(r'^(\s*)(adda|add)\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)adda?\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        aN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if 1 <= val <= 8:
-            optimized_line = f'{match.group(1)}addq.w{match.group(3)}#{val},{aN}'
+            optimized_line = f'{match.group(1)}addq.w{match.group(2)}#{val},{aN}'
             return ([optimized_line], True)
         if -8 <= val <= -1:
-            optimized_line = f'{match.group(1)}subq.w{match.group(3)}#{-val},{aN}'
+            optimized_line = f'{match.group(1)}subq.w{match.group(2)}#{-val},{aN}'
             return ([optimized_line], True)
         if (-32768 <= val <= -9) or (9 <= val <= 32767):
-            optimized_line = f'{match.group(1)}lea{match.group(3)}{val}({aN}),{aN}'
+            optimized_line = f'{match.group(1)}lea{match.group(2)}{val}({aN}),{aN}'
             return ([optimized_line], True)
 
     # If -32768 <= val <= 32767.
     # suba.l  #val,An     ->   suba.w   #val,An       ; Saves 4 cycles.
     # Take advantage of sign extension of the source. The final operation over An is always long.
-    match = re_match(r'^(\s*)(suba|sub)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)suba?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        aN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if 1 <= val <= 8:
-            optimized_line = f'{match.group(1)}subq.w{match.group(3)}#{val},{aN}'
+            optimized_line = f'{match.group(1)}subq.w{match.group(2)}#{val},{aN}'
             return ([optimized_line], True)
         if -8 <= val <= -1:
-            optimized_line = f'{match.group(1)}addq.w{match.group(3)}#{-val},{aN}'
+            optimized_line = f'{match.group(1)}addq.w{match.group(2)}#{-val},{aN}'
             return ([optimized_line], True)
         if -32768 <= val <= 32767:
-            optimized_line = f'{match.group(1)}suba.w{match.group(3)}#{val},{aN}'
+            optimized_line = f'{match.group(1)}suba.w{match.group(2)}#{val},{aN}'
             return ([optimized_line], True)
 
     # If -128 <= val <= 127.
     # suba.l   #val,aN    ->   moveq     #val,dM      ; Saves 4 cycles.
     #                          suba.l    dM,aN
     # Needs a free data register dM.
-    match = re_match(r'^(\s*)(suba|sub)\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)suba?\.l(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        aN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if -128 <= val <= 127:
             dM = find_free_after_use_DATA_regs([], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -16945,8 +17242,8 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
                 dM = find_unused_DATA_regs([], i_line, lines, modified_lines)[0]
             if dM is not None:
                 optimized_lines = [
-                    f'{match.group(1)}moveq{match.group(3)}#{val},{dM}',
-                    f'{match.group(1)}suba.l{match.group(3)}{dM},{aN}'
+                    f'{match.group(1)}moveq{match.group(2)}#{val},{dM}',
+                    f'{match.group(1)}suba.l{match.group(2)}{dM},{aN}'
                 ]
                 if is_dM_free_after_use:
                     return (optimized_lines, True)
@@ -16960,18 +17257,18 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # suba.w  #val,An     ->   addq.w   #-val,An      ; Saves 4 cycles.
     # If (-32767 <= val <= -9) or (9 <= val <= 32767):
     # suba.w  #val,An     ->   lea      -val(An),An   ; Saves 4 cycles.
-    match = re_match(r'^(\s*)(suba|sub)\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
+    match = re_match(r'^(\s*)suba?\.w(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%a[0-7]|%sp)', line)
     if match:
-        aN = match.group(5)
-        val = parseConstantSigned(match.group(4), 16)
+        aN = match.group(4)
+        val = parseConstantSigned(match.group(3), 16)
         if 1 <= val <= 8:
-            optimized_line = f'{match.group(1)}subq.w{match.group(3)}#{val},{aN}'
+            optimized_line = f'{match.group(1)}subq.w{match.group(2)}#{val},{aN}'
             return ([optimized_line], True)
         if -8 <= val <= -1:
-            optimized_line = f'{match.group(1)}addq.w{match.group(3)}#{-val},{aN}'
+            optimized_line = f'{match.group(1)}addq.w{match.group(2)}#{-val},{aN}'
             return ([optimized_line], True)
         if (-32767 <= val <= -9) or (9 <= val <= 32767):
-            optimized_line = f'{match.group(1)}lea{match.group(3)}{-val}({aN}),{aN}'
+            optimized_line = f'{match.group(1)}lea{match.group(2)}{-val}({aN}),{aN}'
             return ([optimized_line], True)
 
     # lea     (aN),aN     ->    remove line        ; Saves 4 cycles.
@@ -17465,10 +17762,9 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         if match:
             mul = 'muls'
             val = parseConstantSigned(match.group(5), 16)
-            val_sign = -1 if match.group(5).startswith('-') else 1
+            val_sign = -1 if val < 0 else 1
             if match.group(2) == 'divu':
                 mul = 'mulu'
-                val = parseConstantUnsigned(match.group(5))
             abs_val = abs(val)
             m = (65536 + abs_val - 1) // abs_val  # ceil(65536/abs_val)
             dN = match.group(6)
@@ -17668,8 +17964,8 @@ def process_single_lines_helper(input_lines: list[str], optimization_func, line_
     # Copy the reamining content
     if skip_optimization_and_just_copy_from_line != -1:
         start = skip_optimization_and_just_copy_from_line
-        for i_line in range(start, len(input_lines)):
-            line = input_lines[i_line]
+        for idx in range(start, len(input_lines)):
+            line = input_lines[idx]
             modified_lines.append(line)
 
     return (modified_lines, num_updates)
@@ -17904,9 +18200,9 @@ def convert_from_gcc_indirection_style(line: str) -> str:
 
 # Allows spaces
 gcc_inner_displacement_style_pattern = re.compile(
-    r'(?:\(\s*(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+]\d+)?)\s*,\s*(%a[0-7]|%sp|%pc)\s*\))'  # (label_or_disp[.bwl][+-N],aN/sp/pc)
+    r'(?:\(\s*(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+\*]\d+)?)\s*,\s*(%a[0-7]|%sp|%pc)\s*\))'  # (label_or_disp[.bwl][+-*N],aN/sp/pc)
     r'|'
-    r'(?:\(\s*(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+]\d+)?)\s*,\s*(%a[0-7]|%sp|%pc)\s*,\s*(%[ad][0-7])(\.[wl])?\s*\))'  # (label_or_disp[.bwl][+-N],aN/sp/pc,%xN[.s])
+    r'(?:\(\s*(-?[0-9a-zA-Z_\.]+(?:\.[bwl])?(?:[\-\+\*]\d+)?)\s*,\s*(%a[0-7]|%sp|%pc)\s*,\s*(%[ad][0-7])(\.[wl])?\s*\))'  # (label_or_disp[.bwl][+-*N],aN/sp/pc,%xN[.s])
 )
 
 def convert_from_gcc_inner_displacement_style(line: str) -> str:
@@ -17933,7 +18229,7 @@ gcc_indirection_with_long_dn_access_pattern = re.compile(
     r'(?:'
     r'(?:\((%a[0-7]|%sp|%pc),(%d[0-7])\.l\))'  # (aN/sp/pc,%dN.l)
     r'|'
-    r'(?:(-?[0-9a-zA-Z_\.]+(?:[\-\+]\d+)?)\((%a[0-7]|%sp|%pc),(%d[0-7])\.l\))'  # label_or_disp[+-N](aN/sp/pc,%dN.l)
+    r'(?:(-?[0-9a-zA-Z_\.]+(?:[\-\+\*]\d+)?)\((%a[0-7]|%sp|%pc),(%d[0-7])\.l\))'  # label_or_disp[+-*N](aN/sp/pc,%dN.l)
     r')'
 )
 
@@ -18354,7 +18650,7 @@ move_into_disp_sp_pattern = re.compile(
     r'|'
     r'(-?\(%a[0-7]\)\+?)'               # (aN) or -(aN) or (aN)+
     r'|'
-    r'(#?-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?'  # [#]symbol_or_mem[.bwl][+-N][.bwl]
+    r'(#?-?[0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+\*]\d+)?(\.[bwl])?'  # [#]symbol_or_mem[.bwl][+-N][.bwl]
     r')'                                # End non-capturing group
     r',\s*(-?\d+)?\(%sp\)\s*(?:;.*)?$'  # disp(sp) or (sp)
 )
@@ -18545,7 +18841,7 @@ def remove_simple_abi(lines: list[str]) -> list[str]:
                     elif accum_sp_adjustment > 0:
                         # add*/sub* over sp
                         if match := inc_or_dec_sp_pattern.match(next_line):
-                            val = parseConstantUnsigned(match.group(2))
+                            val = parseConstantSigned(match.group(2), 16)
                             # Add the adjustment in order to compensate the removal of -(sp) instruction/s
                             val += accum_sp_adjustment
                             modified_lines_no_abi[k] = next_line.replace(match.group(2), val, 1)
@@ -18583,55 +18879,55 @@ move_canonical_symbol_pattern = re.compile(
     r'^(\s*)(move|movea)\.([wl])(\s+)#([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 move_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(move|movea)\.([wl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
+    r'^(\s*)(move|movea)\.([wl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 clr_canonical_symbol_pattern = re.compile(
     r'^(\s*)(clr)\.([bwl])(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 clr_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(clr)\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(clr)\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 lea_canonical_symbol_pattern = re.compile(
     r'^(\s*)(lea)(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 lea_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(lea)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
+    r'^(\s*)(lea)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 pea_canonical_symbol_pattern = re.compile(
     r'^(\s*)(pea)(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 pea_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(pea)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(pea)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 add_sub_canonical_symbol_pattern = re.compile(
     r'^(\s*)(add|adda|addq|sub|suba|subq)\.([bwl])(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 add_sub_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(add|adda|addq|sub|suba|subq)\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
+    r'^(\s*)(add|adda|addq|sub|suba|subq)\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 cmp_canonical_symbol_pattern = re.compile(
     r'^(\s*)(cmp|cmpa)\.([bwl])(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(.+?)\s*(?:;.*)?$'
 )
 cmp_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(cmp|cmpa)\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(.+?)\s*(?:;.*)?$'
+    r'^(\s*)(cmp|cmpa)\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(.+?)\s*(?:;.*)?$'
 )
 cmpi_canonical_symbol_pattern = re.compile(
     r'^(\s*)(cmpi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 cmpi_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(cmpi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(cmpi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 andi_canonical_symbol_pattern = re.compile(
     r'^(\s*)(andi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 andi_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(andi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(andi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 jmp_jsr_canonical_symbol_pattern = re.compile(
     r'^(\s*)(jmp|jsr)(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 jmp_jsr_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(jmp|jsr)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(jmp|jsr)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 
 def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_filename: str) -> tuple[int, int, list[int], dict[int, tuple[str, str]]]:

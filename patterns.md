@@ -737,7 +737,8 @@ It's an approximation, and is only exact when 65536/val is exact, otherwise erro
 
 ## `optimizeMultiLines_SymbolOrMemByOffset`
 
-Iterates over increasing batches of multiple lines and try to exploit the offset between symbols loaded into aN.
+Iterates over increasing batches of multiple lines and try to exploit the offset between symbols loaded into aN,
+so we can re use aN and just add or subtract an offset.
 
 ```asm
 Loading a symbol or mem by an offset of a previous loaded symbol or mem
@@ -745,9 +746,10 @@ lea  symbol_or_mem_1,aN    ->    lea  symbol_or_mem_1,aN             ; Saves [4,
 ... N instructions ...           ... N instructions ...
 lea  symbol_or_mem_2,aM          lea  symbol_or_mem_2-symbol_or_mem_1(aN),aM
 Where aN can be aM.
-The lea instr can be:  move.[wl] #symbol_or_mem,aN
+The lea instr can be:  move[a].[wl] #symbol_or_mem,aN
 Only if -32768 <= (symbol_or_mem_1 - symbol_or_mem_2) <= 32767.
-Only if N inner instructions do not branch, nor function exit, nor overriding aN.
+Only if N inner instructions do not branch, nor function exit, nor overriding aN with other value.
+Keep track of increments or decrements made over aN.
 ```
 
 
@@ -1009,8 +1011,8 @@ move.l   (aN),xN
 
 ```asm
 Calculates offset indexes for accessing arrays.
-lea     symbol_or_mem,aN    ->   move.l  *,aN                      ; Saves [6,8] cycles.
-add.l   *,aN                     lea     symbol_or_mem(aN),aN
+lea     symbol_or_mem[+-*N],aN    ->   move.l  *,aN                      ; Saves [6,8] cycles.
+add.l   *,aN                           lea     symbol_or_mem(aN),aN
 ```
 
 ```asm
