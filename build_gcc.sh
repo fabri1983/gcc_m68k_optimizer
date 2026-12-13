@@ -49,12 +49,16 @@ GDB_URL="${GCC_MIRROR}/gdb/$GDB_FILE"
 
 CORE_COUNT=$(nproc)
 
+# Custom m68k ABI patch (from https://github.com/Clownacy/clownmdsdk, stage2/NewABI.patch), ported to GCC 13.2.0.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ABI_PATCH_FILE="${SCRIPT_DIR}/NewABI_gcc_13.2.0.patch"
+
 # Install dependencies in WSL
 install_deps() {
   echo "Installing dependencies..."
   sudo apt update
   sudo apt install -y build-essential libgmp-dev libmpc-dev libmpfr-dev \
-                      make flex bison texinfo git wget gcc-13-plugin-dev gcc-13 g++-13
+                      make flex bison texinfo git wget patch gcc-13-plugin-dev gcc-13 g++-13
                       # pkg-config libzstd-dev zlib1g-dev
   if [ $? -ne 0 ]; then
     echo "Failed to install dependencies"
@@ -63,7 +67,7 @@ install_deps() {
 }
 
 deps_check() {
-  for i in "git" "make" "wget" "makeinfo" "gcc" "g++"
+  for i in "git" "make" "wget" "makeinfo" "patch" "gcc" "g++"
   do
     if [ "$(which $i 2>/dev/null)" == "" ]
     then
@@ -130,6 +134,23 @@ download_and_unzip() {
     echo "Failed to download GCC prerequisites"
     exit 1
   fi
+}
+
+# Replace the stock m68k ABI with a custom one that passes arguments in registers.
+# Must run after the GCC sources are extracted and before GCC is configured/built.
+apply_abi_patch() {
+  if [ ! -f "$ABI_PATCH_FILE" ]; then
+    echo "ABI patch not found: $ABI_PATCH_FILE"
+    exit 1
+  fi
+
+  echo "Applying NewABI patch to ${GCC_DIR}..."
+  patch -Nd ${M68K_GCC_TOOLCHAIN}/src/${GCC_DIR} -p1 < "$ABI_PATCH_FILE"
+  if [ $? -ne 0 ]; then
+    echo "Failed to apply NewABI patch"
+    exit 1
+  fi
+  echo "NewABI patch applied."
 }
 
 build_toolchain() {
@@ -286,6 +307,8 @@ install_deps
 deps_check
 clean_build
 download_and_unzip
+# NOT_WORKING yet with SGDK
+#apply_abi_patch
 build_toolchain
 
 echo ""

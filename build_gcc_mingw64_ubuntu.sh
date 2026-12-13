@@ -56,7 +56,7 @@ install_deps() {
   echo "Installing dependencies..."
   sudo apt update
   sudo apt install -y build-essential gcc-13-plugin-dev libgmp-dev libmpc-dev libmpfr-dev \
-                      make flex bison texinfo git wget bzip2 xz-util libltdl-dev
+                      make flex bison texinfo git wget patch bzip2 xz-util libltdl-dev
 # MSYS2 requirements:
   sudo apt install -y msys2-runtime unzip tar diffutils patch \
                       mingw-w64-x86_64-gcc mingw-w64-x86_64-libmangle-git mingw-w64-x86_64-make \
@@ -69,7 +69,7 @@ install_deps() {
 }
 
 deps_check() {
-  for i in "git" "make" "wget" "makeinfo" "x86_64-w64-mingw32-gcc" "x86_64-w64-mingw32-g++"
+  for i in "git" "make" "wget" "makeinfo" "patch" "x86_64-w64-mingw32-gcc" "x86_64-w64-mingw32-g++"
   do
     if [ "$(which $i 2>/dev/null)" == "" ]
     then

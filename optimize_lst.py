@@ -11717,7 +11717,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                     dM = matchB.group(1)
                     matchC = re_match(r'^\s*move\.l\s+(%d[0-7]),\s*(%d[0-7])', line_C)
                     if matchC and dN == matchC.group(1) and dM == matchC.group(2):
-                        if not is_reg_used_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 3, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
+                        if not is_reg_used_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 3):
                             if_reg_not_used_anymore_then_remove_from_push_pop(dN, i_line, lines, modified_lines, 3)
                             optimized_lines = [
                                 f'{matchA.group(1)}swap{matchA.group(3)}{dM}',
@@ -18613,7 +18613,7 @@ def process_non_used_and_single_use_functions(lines: list[str]) -> tuple[int, in
 
 # move.[wl] #symbolName[.wl],aN
 move_symbolName_into_an_pattern = re.compile(
-    r'^\s*move[a]?\.[wl]\s+#([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?,\s*(%a[0-7])'
+    r'^\s*movea?\.[wl]\s+#([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?,\s*(%a[0-7])'
 )
 # lea symbolName[.wl],aN
 lea_symbolName_into_an_pattern = re.compile(
@@ -18622,9 +18622,9 @@ lea_symbolName_into_an_pattern = re.compile(
 
 def search_backwards_for_lea_or_move_functionName_into_aN(aN: str, lines: list[str], i_start: int, i_end: int) -> str:
     """
-    Search for lea symbolName,aN or move.l #symbolName,aN and assign symbolName to func_name
+    Search for lea symbolName,aN or move.[wl] #symbolName,aN and return symbolName
     """
-    # TODO: add use of control_flow_dict
+    # TODO: add use of control_flow_dict?
 
     for k in range(i_start, i_end - 1, -1):  # backwards
         prev_line = lines[k]
@@ -18640,11 +18640,11 @@ def search_backwards_for_lea_or_move_functionName_into_aN(aN: str, lines: list[s
     return ''
 
 inc_or_dec_sp_pattern = re.compile(
-    r'^\s*(add|sub)\S*\s+#(\d+|0[xX][0-9a-fA-F]+),\s*%sp'
+    r'^\s*(add|sub)\S*\s+#(-?\d+|0[xX][0-9a-fA-F]+),\s*%sp'
 )
 
 move_into_disp_sp_pattern = re.compile(
-    r'^(\s*)(move|movea)\.([wl])(\s+)'
+    r'^(\s*)(movea?)\.([wl])(\s+)'
     r'(?:'                              # Non-capturing group
     r'(%[ad][0-7])'                     # xN
     r'|'
@@ -18656,7 +18656,7 @@ move_into_disp_sp_pattern = re.compile(
 )
 
 move_disp_sp_into_xn_pattern = re.compile(
-    r'^(\s*)(move|movea)\.([wl])(\s+)'
+    r'^(\s*)(movea?)\.([wl])(\s+)'
     r'(-?\d+)?\(%sp\)'                  # disp(sp) or (sp)
     r',\s*(?:.+)\s*(?:;.*)?$'           # anything else
 )

@@ -140,21 +140,29 @@ Multiline instructions
 ======================
 When using CONDITIONAL_DBCC_FLOW_REGEX along with the control flow make sure dN is being tracked as used/modified/target.
 
-Review patterns: Writing multiple values from random memory or regs to sequential memory.
-It doesn't catch a0 as free after use (search for SV_001_SprDef):
+Alternative to patterns: Writing multiple values from random memory or regs to sequential memory.
+Writing multiple values from random memory or regs to random memory.
+Only for 3 lines or more.
+Example (search for SV_001_SprDef):
 	lea Sprites+2260,%a0
 	move.b #1,(%a0)
 	move.w #1024,-(%a0)
 	clr.b Sprites+2295
-    >> The pattern should match from here <<
+    >> The new pattern starts here <<
 	move.l #524288,Sprites+2336
 	move.l #19922944,Sprites+2324
 	move.b #1,Sprites+2272
 	move.l #2097152,Sprites+2332
 	pea 49152.w
 	suba.l %a0,%a0
-	move.l %a0,-(%sp)
-	move.l %a0,-(%sp)
+Optimized
+    lea Sprites+2336,a0  <-- optional        ; Saves [4,8,12] cycles.
+    move.l #524288,(a0)
+	move.l #19922944,2324-2336(a0)
+	move.b #1,2272-2336(a0)
+    move.l #2097152,2332-2336(a0)
+Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+Needs a free aN address register only if we couldn't find the load of symbol into aN.
 
 Do next for 3 lines.
 # Move from consecutive memory indirection to random memory indirection.

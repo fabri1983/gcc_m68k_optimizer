@@ -1,5 +1,10 @@
 ## GCC M68K Assembler Optimizer
 
+Experimental optimizer for m68000 assembly.
+
+Only useful for the [SGDK](https://github.com/Stephane-D/SGDK) framework (with latest updates in main repo), 
+which builds a m68k elf artifact prio to the final binary rom artifact.
+
 Features:
 - Pattern matching peephole optimizer.
 - Multiplication and Division optimization when higher word IS NOT important and where it IS important.
@@ -15,9 +20,6 @@ Features:
 - Multiple lines span optimizations: up to 8 lines for pattern matching optimizations.
 - Many more optimizations.
 - See the full list of patterns in [patterns.md](patterns.md "patterns.md").
-
-Only useful for the [SGDK](https://github.com/Stephane-D/SGDK) framework, which builds a m68k elf artifact prior 
-to the final binary rom artifact.
 
 This python script is intended to be executed by gcc plugin feature at `PLUGIN_FINISH` phase, which is 
 the last opportunity we have to access assembly code before exiting gcc and start the linking phase.
@@ -81,18 +83,18 @@ the new *m68k-elf-* binaries added to the PATH in previous step.
 		@$(MKDIR) -p $(dir $@)
 		@$(RM) -f $(OUT_DIR)/symbol_opt.txt
 		@$(RM) -f $(OUT_DIR)/symbol_canonical.txt
-		$(CC) $(PLUGIN_PEEPHOLES_PARAMS) -m68000 -B$(BIN) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
+		$(CC) $(PLUGIN_PEEPHOLES_PARAMS) -m68000 $(GCC_B) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
 		$(NM) $(LTO_PLUGIN) -n -l $(OUT_DIR)/rom.out > $(OUT_DIR)/symbol_opt.txt
-		$(CC) $(PLUGIN_SYMBOLS_OPTIMIZED_PARAMS) -m68000 -B$(BIN) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
+		$(CC) $(PLUGIN_SYMBOLS_OPTIMIZED_PARAMS) -m68000 $(GCC_B) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
 		$(NM) $(LTO_PLUGIN) -n -l $(OUT_DIR)/rom.out > $(OUT_DIR)/symbol_canonical.txt
-		$(CC) $(PLUGIN_SYMBOLS_CANONICAL_OPTIMIZED_PARAMS) -m68000 -B$(BIN) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
+		$(CC) $(PLUGIN_SYMBOLS_CANONICAL_OPTIMIZED_PARAMS) -m68000 $(GCC_B) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
 		@$(RM) -f $(OUT_DIR)/symbol_opt.txt
 		@$(RM) -f $(OUT_DIR)/symbol_canonical.txt
 		@$(RM) $(OUT_DIR)/cmd_
     else
     $(OUT_DIR)/rom.out: $(OUT_DIR)/sega.o $(OUT_DIR)/cmd_ $(LIBMD)
     	@$(MKDIR) -p $(dir $@)
-    	$(CC) -m68000 -B$(BIN) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
+    	$(CC) -m68000 $(GCC_B) -n -T $(GDK)/md.ld -nostdlib $(OUT_DIR)/sega.o @$(OUT_DIR)/cmd_ $(LIBMD) $(LIBGCC) -o $(OUT_DIR)/rom.out -Wl,--gc-sections -flto -flto=auto -ffat-lto-objects -Wl,--relax -flto-partition=one
     	@$(RM) $(OUT_DIR)/cmd_
     endif
     ```

@@ -23,7 +23,7 @@ fi
 pacman -Syu --noconfirm
 pacman -Su
 # Install dependencies:
-pacman -S --needed --noconfirm git msys2-runtime unzip make tar flex bison diffutils texinfo patch \
+pacman -S --needed --noconfirm git msys2-runtime unzip patch make tar flex bison diffutils texinfo patch \
                                mingw-w64-x86_64-gcc mingw-w64-x86_64-libmangle-git mingw-w64-x86_64-make \
                                mingw-w64-x86_64-pkg-config mingw-w64-x86_64-tools-git mingw-w64-x86_64-winstorecompat-git \
                                libexpat-devel
