@@ -49,9 +49,12 @@ GDB_URL="${GCC_MIRROR}/gdb/$GDB_FILE"
 
 CORE_COUNT=$(nproc)
 
-# Custom m68k ABI patch (from https://github.com/Clownacy/clownmdsdk, stage2/NewABI.patch), ported to GCC 13.2.0.
+# Custom m68k ABI patch (from https://github.com/Clownacy/clownmdsdk, stage2/NewABI.patch),
+# ported to GCC 13.2.0. The patch file must be placed next to this script.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ABI_PATCH_FILE="${SCRIPT_DIR}/NewABI_gcc_13.2.0.patch"
+# It will be set to -mstack-abi on function apply_abi_patch()
+ABI_STACK_GCC_PARAM=""
 
 # Install dependencies in WSL
 install_deps() {
@@ -145,12 +148,13 @@ apply_abi_patch() {
   fi
 
   echo "Applying NewABI patch to ${GCC_DIR}..."
-  patch -Nd ${M68K_GCC_TOOLCHAIN}/src/${GCC_DIR} -p1 < "$ABI_PATCH_FILE"
+  patch -sNd ${M68K_GCC_TOOLCHAIN}/src/${GCC_DIR} -p1 < "$ABI_PATCH_FILE"
   if [ $? -ne 0 ]; then
     echo "Failed to apply NewABI patch"
     exit 1
   fi
-  echo "NewABI patch applied."
+
+  ABI_STACK_GCC_PARAM="-mstack-abi"
 }
 
 build_toolchain() {
@@ -277,7 +281,8 @@ build_toolchain() {
 
   # Now build libgcc
   echo "Building libgcc..."
-  make -j$CORE_COUNT all-target-libgcc
+  # libgcc's C routines are called as libcalls (stack ABI), so build it with -mstack-abi (if present)
+  make -j$CORE_COUNT all-target-libgcc CFLAGS_FOR_TARGET="-g -O2 $ABI_STACK_GCC_PARAM"
   if [ $? -ne 0 ]; then
     echo "libgcc build failed"
     exit 1
@@ -287,7 +292,7 @@ build_toolchain() {
   make install-gcc
 
   echo "Installing libgcc..."
-  make install-target-libgcc
+  make install-target-libgcc CFLAGS_FOR_TARGET="-g -O2 $ABI_STACK_GCC_PARAM"
 
   # Clean up
   echo "Cleaning up build directories..."
@@ -307,7 +312,6 @@ install_deps
 deps_check
 clean_build
 download_and_unzip
-# NOT_WORKING yet with SGDK
 #apply_abi_patch
 build_toolchain
 

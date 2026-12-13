@@ -107,15 +107,39 @@ build_sgdktools() {
   cd ${GDK}/tools/convsym
   make -j$CORE_COUNT
   cp build/convsym ${GDK}/bin/
+
+  cd $GDK
+}
+
+apply_stackabi_sgdk() {
+  local script_path
+  script_path="$BASE_BUILD_DIR/apply_stackabi_sgdk.sh"
+
+  if [ ! -f "$script_path" ]; then
+    echo "ERROR: ${script_path} not found" >&2
+    exit 1
+  fi
+
+  echo "Applying STACKABI attributes to SGDK..."
+  # Strip CR so a Windows-edited copy still runs under /bin/sh.
+  local tmp_script
+  tmp_script=$(mktemp)
+  trap "rm -f '$tmp_script'" RETURN
+  tr -d '\r' < "$script_path" > "$tmp_script"
+
+  # Apply_stackabi_sgdk.sh accepts the SGDK directory as its first argument.
+  # If you want to skip the ISR update (Interrupt/exception wrappers written in assembly) pass --no-isr-fix
+  sh "$tmp_script" "$GDK"
 }
 
 install_deps
 deps_check
 clean_build
 build_sjasm
-PATH=${GDK}/bin:$PATH
+PATH=${M68K_GCC_TOOLCHAIN}/bin:${GDK}/bin:$PATH
 build_sgdktools
-PATH=${M68K_GCC_TOOLCHAIN}/bin:$PATH
+#apply_stackabi_sgdk
+
 #cd $GDK
 #make -f makelib.gen clean-release
 #make -f makelib.gen release

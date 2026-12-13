@@ -1,9 +1,101 @@
 # NewABI patch from https://github.com/Clownacy/clownmdsdk (stage2/NewABI.patch)
-# Ported from gcc-16.2.0 to gcc-13.2.0. Apply with: patch -sNd gcc-13.2.0 -p1 < NewABI_gcc_13.2.0.patch
+# Ported from gcc-16.2.0 to gcc-13.2.0, plus local additions:
+#  - __attribute__((stackabi)): selects the stock stack-based ABI per function type;
+#    such functions also preserve D2/D3/A2, like in the stock ABI
+#  - -mstack-abi: stock ABI for every function (used to build libgcc)
+# Apply with: patch -Nd gcc-13.2.0 -p1 < NewABI_gcc_13.2.0.patch
+diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k-protos.h gcc-13.2.0/gcc/config/m68k/m68k-protos.h
+--- gcc-13.2.0-orig/gcc/config/m68k/m68k-protos.h	2026-12-12 23:15:29.640634856 +0000
++++ gcc-13.2.0/gcc/config/m68k/m68k-protos.h	2026-12-13 16:01:40.063066207 +0000
+@@ -80,6 +80,8 @@
+ extern int valid_dbcc_comparison_p_2 (rtx, machine_mode);
+ extern rtx m68k_libcall_value (machine_mode);
+ extern rtx m68k_function_value (const_tree, const_tree);
++extern bool m68k_stack_abi_p (const_tree);
++extern void m68k_init_cumulative_args (CUMULATIVE_ARGS *, const_tree);
+ extern int emit_move_sequence (rtx *, machine_mode, rtx);
+ extern bool m68k_movem_pattern_p (rtx, rtx, HOST_WIDE_INT, bool);
+ extern const char *m68k_output_movem (rtx *, rtx, HOST_WIDE_INT, bool);
 diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k.cc
 --- gcc-13.2.0-orig/gcc/config/m68k/m68k.cc	2026-12-12 23:15:29.640486413 +0000
-+++ gcc-13.2.0/gcc/config/m68k/m68k.cc	2026-12-12 23:15:35.662547684 +0000
-@@ -1240,17 +1240,17 @@
++++ gcc-13.2.0/gcc/config/m68k/m68k.cc	2026-12-13 16:04:04.945077463 +0000
+@@ -169,6 +169,7 @@
+ static tree m68k_handle_fndecl_attribute (tree *node, tree name,
+ 					  tree args, int flags,
+ 					  bool *no_add_attrs);
++static tree m68k_handle_stackabi_attribute (tree *, tree, tree, int, bool *);
+ static void m68k_compute_frame_layout (void);
+ static bool m68k_save_reg (unsigned int regno, bool interrupt_handler);
+ static bool m68k_ok_for_sibcall_p (tree, tree);
+@@ -370,6 +371,11 @@
+     m68k_handle_fndecl_attribute, NULL },
+   { "interrupt_thread", 0, 0, true,  false, false, false,
+     m68k_handle_fndecl_attribute, NULL },
++  /* Use the stock stack-based ABI for functions of this type: all arguments
++     on the stack, return value in D0, structure address in A0.  For
++     handwritten assembly functions (and C callbacks called from them).  */
++  { "stackabi", 0, 0, false, true,  true,  true,
++    m68k_handle_stackabi_attribute, NULL },
+   { NULL, 0, 0, false, false, false, false, NULL, NULL }
+ };
+ 
+@@ -781,6 +787,41 @@
+ 
+ /* Handle an attribute requiring a FUNCTION_DECL; arguments as in
+    struct attribute_spec.handler.  */
++/* Handle the "stackabi" attribute.  Nothing to check: the generic code
++   already ensures it is only applied to function types.  */
++static tree
++m68k_handle_stackabi_attribute (tree *, tree, tree, int, bool *)
++{
++  return NULL_TREE;
++}
++
++/* Return true if FN, a function decl or a function type, uses the stock
++   stack-based ABI because of the "stackabi" attribute.  */
++bool
++m68k_stack_abi_p (const_tree fn)
++{
++  if (m68k_stack_abi_all)
++    return true;
++  if (fn == NULL_TREE)
++    return false;
++  if (DECL_P (fn))
++    fn = TREE_TYPE (fn);
++  if (fn == NULL_TREE || !FUNC_OR_METHOD_TYPE_P (fn))
++    return false;
++  return lookup_attribute ("stackabi", TYPE_ATTRIBUTES (fn)) != NULL_TREE;
++}
++
++/* Initialize CUM for a function (or call) of type FNTYPE.  FNTYPE is NULL
++   for libcalls.  */
++void
++m68k_init_cumulative_args (CUMULATIVE_ARGS *cum, const_tree fntype)
++{
++  cum->libcall_p = !fntype || m68k_stack_abi_p (fntype);
++  cum->data_registers = 0;
++  cum->address_registers = 0;
++  cum->stack_offset = 0;
++}
++
+ static tree
+ m68k_handle_fndecl_attribute (tree *node, tree name,
+ 			      tree args ATTRIBUTE_UNUSED,
+@@ -957,6 +998,13 @@
+   if (!df_regs_ever_live_p (regno))
+     return false;
+ 
++  /* Functions using the stock stack ABI may be called from handwritten
++     assembly that expects D2, D3 and A2 to be preserved, as they are in the
++     stock ABI, so save them here if they are touched.  */
++  if ((regno == D2_REG || regno == D3_REG || regno == A2_REG)
++      && m68k_stack_abi_p (current_function_decl))
++    return true;
++
+   /* Otherwise save everything that isn't call-clobbered.  */
+   return !call_used_or_fixed_reg_p (regno);
+ }
+@@ -1240,17 +1288,17 @@
  	  /* ColdFire's move multiple instructions do not support the
  	     (d8,Ax,Xi) addressing mode, so we're as well using a normal
  	     stack-based restore.  */
@@ -24,7 +116,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
  	  fsize = 0;
  	  big = true;
  	}
-@@ -1271,7 +1271,7 @@
+@@ -1271,7 +1319,7 @@
  	    if (big)
  	      {
  		/* Generate the address -OFFSET(%fp,%a1.l).  */
@@ -33,7 +125,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
  		addr = gen_rtx_PLUS (Pmode, addr, frame_pointer_rtx);
  		addr = plus_constant (Pmode, addr, -offset);
  	      }
-@@ -1288,7 +1288,7 @@
+@@ -1288,7 +1336,7 @@
      {
        if (big)
  	m68k_emit_movem (gen_rtx_PLUS (Pmode,
@@ -42,7 +134,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
  				       frame_pointer_rtx),
  			 -(current_frame.offset + fsize),
  			 current_frame.reg_no, D0_REG,
-@@ -1309,7 +1309,7 @@
+@@ -1309,7 +1357,7 @@
      {
        if (big)
  	m68k_emit_movem (gen_rtx_PLUS (Pmode,
@@ -51,7 +143,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
  				       frame_pointer_rtx),
  			 -(current_frame.foffset + fsize),
  			 current_frame.fpu_no, FP0_REG,
-@@ -1434,8 +1434,36 @@
+@@ -1434,8 +1482,36 @@
  /* On the m68k all args are always pushed.  */
  
  static rtx
@@ -89,7 +181,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
    return NULL_RTX;
  }
  
-@@ -1445,7 +1473,37 @@
+@@ -1445,7 +1521,37 @@
  {
    CUMULATIVE_ARGS *cum = get_cumulative_args (cum_v);
  
@@ -128,7 +220,21 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
  }
  
  /* Convert X to a legitimate function call memory reference and return the
-@@ -5867,24 +5925,7 @@
+@@ -5683,9 +5789,12 @@
+ /* Worker function for TARGET_STRUCT_VALUE_RTX.  */
+ 
+ static rtx
+-m68k_struct_value_rtx (tree fntype ATTRIBUTE_UNUSED,
++m68k_struct_value_rtx (tree fntype,
+ 		       int incoming ATTRIBUTE_UNUSED)
+ {
++  /* Stock m68k-elf ABI passes the structure address in A0.  */
++  if (m68k_stack_abi_p (fntype))
++    return gen_rtx_REG (Pmode, A0_REG);
+   return gen_rtx_REG (Pmode, M68K_STRUCT_VALUE_REGNUM);
+ }
+ 
+@@ -5867,24 +5976,7 @@
    }
  
    /* If the function returns a pointer, push that into %a0.  */
@@ -156,7 +262,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.cc gcc-13.2.0/gcc/config/m68k/m68k
      return gen_rtx_REG (mode, D0_REG);
 diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.h
 --- gcc-13.2.0-orig/gcc/config/m68k/m68k.h	2026-12-12 23:15:29.640562953 +0000
-+++ gcc-13.2.0/gcc/config/m68k/m68k.h	2026-12-12 23:15:35.663189169 +0000
++++ gcc-13.2.0/gcc/config/m68k/m68k.h	2026-12-13 18:38:55.050647911 +0000
 @@ -357,10 +357,10 @@
     Aside from that, you can include as many other registers as you like.  */
  #define CALL_USED_REGISTERS     \
@@ -196,16 +302,18 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.
 -#define M68K_STRUCT_VALUE_REGNUM A1_REG
 +#define M68K_STRUCT_VALUE_REGNUM A2_REG
  
- 
  
-@@ -472,31 +472,40 @@
+ 
+@@ -472,31 +472,37 @@
  
  #define FIRST_PARM_OFFSET(FNDECL) 8
  
 -/* On the m68k the return value defaults to D0.  */
  #define FUNCTION_VALUE(VALTYPE, FUNC)  \
 -  gen_rtx_REG (TYPE_MODE (VALTYPE), D0_REG)
-+  gen_rtx_REG (TYPE_MODE (VALTYPE), POINTER_TYPE_P (VALTYPE) ? A0_REG : D0_REG)
++  gen_rtx_REG (TYPE_MODE (VALTYPE), \
++	       (POINTER_TYPE_P (VALTYPE) && !m68k_stack_abi_p (FUNC)) \
++	       ? A0_REG : D0_REG)
  
  /* On the m68k the return value defaults to D0.  */
  #define LIBCALL_VALUE(MODE)  gen_rtx_REG (MODE, D0_REG)
@@ -222,7 +330,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.
  
 -/* On the m68k, all arguments are usually pushed on the stack.  */
 -#define FUNCTION_ARG_REGNO_P(N) 0
--
+-
 -/* On the m68k, this is a single integer, which is a number of bytes
 -   of arguments scanned so far.  */
 -#define CUMULATIVE_ARGS int
@@ -232,9 +340,11 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.
 - ((CUM) = 0)
 +#define FUNCTION_ARG_REGNO_P(N)	( ((N) == D0_REG) || ((N) == D1_REG) || ((N) == D2_REG) || ((N) == D3_REG) || ((N) == A0_REG) || ((N) == A1_REG) || ((N) == A2_REG) )
 +
++/* Note: this header is also included by libgcc (plain C, no stdbool.h),
++   so do not use "bool" here.  */
 +typedef struct m68k_cumulative_args
 +{
-+	int libcall_p;         /* If this is a libc call. */
++	int libcall_p;         /* Use the stock stack ABI (libcall, or "stackabi"). */
 +	int data_registers;    /* For regular arguments. */
 +	int address_registers; /* For pointer arguments. */
 +	int stack_offset;      /* For arguments which do not go in registers. */
@@ -242,15 +352,8 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.
 +
 +#define CUMULATIVE_ARGS m68k_cumulative_args
 +
-+#define INIT_CUMULATIVE_ARGS(CUM, FNTYPE, LIBNAME, INDIRECT, N_NAMED_ARGS)	\
-+  do										\
-+    {										\
-+      (CUM).libcall_p = !(FNTYPE);						\
-+      (CUM).data_registers = 0;							\
-+      (CUM).address_registers = 0;						\
-+      (CUM).stack_offset = 0;							\
-+    }										\
-+  while (0)
++#define INIT_CUMULATIVE_ARGS(CUM, FNTYPE, LIBNAME, INDIRECT, N_NAMED_ARGS)\
++  m68k_init_cumulative_args (&(CUM), (FNTYPE))
  
  #define FUNCTION_PROFILER(FILE, LABELNO)  \
    asm_fprintf (FILE, "\tlea %LLP%d,%Ra0\n\tjsr mcount\n", (LABELNO))
@@ -271,6 +374,20 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.md gcc-13.2.0/gcc/config/m68k/m68k
     (PIC_REG		13)
     (A6_REG		14)
     (SP_REG		15)
+diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.opt gcc-13.2.0/gcc/config/m68k/m68k.opt
+--- gcc-13.2.0-orig/gcc/config/m68k/m68k.opt	2026-12-13 16:03:54.320397926 +0000
++++ gcc-13.2.0/gcc/config/m68k/m68k.opt	2026-12-13 16:04:04.943485965 +0000
+@@ -190,6 +190,10 @@
+ Target RejectNegative Joined Enum(uarch_type) Var(m68k_tune_option) Init(unk_arch)
+ Tune for the specified target CPU or architecture.
+ 
++mstack-abi
++Target Var(m68k_stack_abi_all) Init(0)
++Use the stock stack-based ABI for all functions (e.g. when building libgcc).
++
+ mxgot
+ Target Mask(XGOT)
+ Support more than 8192 GOT entries on ColdFire.
 diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68kelf.h gcc-13.2.0/gcc/config/m68k/m68kelf.h
 --- gcc-13.2.0-orig/gcc/config/m68k/m68kelf.h	2026-12-12 23:15:29.640548459 +0000
 +++ gcc-13.2.0/gcc/config/m68k/m68kelf.h	2026-12-12 23:15:35.662944504 +0000
@@ -307,4 +424,3 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68kemb.h gcc-13.2.0/gcc/config/m68k/m6
 -
  #undef NEEDS_UNTYPED_CALL
  #define NEEDS_UNTYPED_CALL 1
- 
