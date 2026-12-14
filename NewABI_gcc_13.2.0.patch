@@ -302,7 +302,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.
 -#define M68K_STRUCT_VALUE_REGNUM A1_REG
 +#define M68K_STRUCT_VALUE_REGNUM A2_REG
  
- 
+ 
  
 @@ -472,31 +472,37 @@
  
@@ -330,7 +330,7 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68k.h gcc-13.2.0/gcc/config/m68k/m68k.
  
 -/* On the m68k, all arguments are usually pushed on the stack.  */
 -#define FUNCTION_ARG_REGNO_P(N) 0
--
+-
 -/* On the m68k, this is a single integer, which is a number of bytes
 -   of arguments scanned so far.  */
 -#define CUMULATIVE_ARGS int
@@ -424,3 +424,4 @@ diff -ru gcc-13.2.0-orig/gcc/config/m68k/m68kemb.h gcc-13.2.0/gcc/config/m68k/m6
 -
  #undef NEEDS_UNTYPED_CALL
  #define NEEDS_UNTYPED_CALL 1
+ 

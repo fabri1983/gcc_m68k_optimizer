@@ -79,7 +79,7 @@ If yes then use evaluate_instr_math_expression(str) which evaluates "value[.bwl]
         instr_set_ea_into_dN_for_ccr_pattern
         lea_move_symbol_or_mem_into_an_pattern
         move_into_disp_sp_pattern
-        
+
 Revisit all patterns clr.s <ea>. Now they can use find_regs_holding_zero().
 
 Review add_regs_into_push_pop_if_not_scratch_or_in_interrupt().
