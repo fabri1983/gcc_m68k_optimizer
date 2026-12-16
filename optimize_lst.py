@@ -1316,6 +1316,14 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                 label = ''
                 if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
                     label = match.group(2)
+                    # Check for the register used in the dbcc instruction
+                    reg_str = match.group(1)
+                    if reg_str.startswith(reg_type):
+                        reg_index = int(reg_str[2])  # Extract digit after '%x')
+                        # Check reg is not one of the excluded and if not already overwritten/cleared
+                        if (reg_index not in exclude_indexes) and not (overwritten_or_cleared_mask & (1 << reg_index)):
+                            used_before_overwritten_or_cleared_mask |= 1 << reg_index  # mark candidate as used before overwritten/cleared
+                            candidate_mask &= ~(1 << reg_index) & 0xFF  # Mark candidate as not available
                 elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                     label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
@@ -1605,6 +1613,12 @@ def find_unused_register(excludes: list[str], i_line: int, lines: list[str], mod
                 label = ''
                 if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
                     label = match.group(2)
+                    # Check for the register used in the dbcc instruction
+                    reg_str = match.group(1)
+                    if reg_str.startswith(reg_type):
+                        reg_index = int(reg_str[2])  # Extract digit after '%x'
+                        if reg_index not in exclude_indexes:
+                            candidate_mask &= ~(1 << reg_index) & 0xFF  # Mark candidate as not available
                 elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                     label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
@@ -1865,6 +1879,9 @@ def find_regs_holding_zero(i_line: int, lines: list[str], modified_lines: list[s
                 label = ''
                 if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
                     label = match.group(2)
+                    # Check for the register used in the dbcc instruction
+                    reg_str = match.group(1)
+                    regs_zeroed.discard(reg_str)
                 elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                     label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
@@ -2346,6 +2363,11 @@ def is_reg_used_before_overwritten_cleared_after_label_definition(xN: str, i_lin
                 label = ''
                 if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
                     label = match.group(2)
+                    # Check for the register used in the dbcc instruction
+                    reg_str = match.group(1)
+                    if xN == reg_str:
+                        reg_xN_used = True
+                        break  # Stop the analysis at current flow
                 elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                     label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
@@ -2708,6 +2730,14 @@ def get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN: str
                 label = ''
                 if match := CONDITIONAL_DBCC_FLOW_REGEX.match(line):
                     label = match.group(2)
+                    # Check for the register used in the dbcc instruction
+                    reg_str = match.group(1)
+                    if xN == reg_str:
+                        collected_lines.append(line)
+                        if reg_use_occurr_mode == RegisterUsageOccurrenceMode.ALL_OCCURRENCES:
+                            pass  # let the control flow continue its path
+                        else:
+                            break  # Stop the analysis at current flow
                 elif match := CONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                     label = match.group(1)
                 # Target label is in the dictionary AND was not yet visited
@@ -2841,6 +2871,8 @@ bit_operation_over_ea_pattern = re.compile(
     r',(.+?)\s*(?:;.*)?$'           # Capture the effective address (non-greedy)
 )
 
+dbcc_mnemonics_set = {'dbcc','dbcs','dbeq','dbf','dbra','dbge','dbgt','dbhi','dbhs','dble','dblo','dbls','dblt','dbmi','dbne','dbpl','dbt','dbvc','dbvs','djcc','djcs','djeq','djf','djra','djge','djgt','djhi','djhs','djle','djlo','djls','djlt','djmi','djne','djpl','djt','djvc','djvs'}
+
 def is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(xN: str, i_line: int, lines: list[str], modified_lines: list[str], ignore_N_previous_lines: int, reg_use_occurr_mode: RegisterUsageOccurrenceMode) -> bool:
     """
     Param ignore_N_previous_lines only affects modified_lines.
@@ -2863,31 +2895,34 @@ def is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(xN: str
         match_instr = INSTRUCTION_WITH_SIZE_REGEX.match(matching_line)
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
-            if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
-                match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
-                src_op = match_bit_instr.group(3)
-                dst_op = match_bit_instr.group(4)
-                # if destination is memory then it affects only the first byte
-                # bit_instr  *,<ea>
-                if not dst_op.startswith('%d'):
-                    continue
-                # if destination is a data reg then it spans to all the 32 bits
-                # bit_instr  #imm,dN
-                elif src_op.startswith('#'):
-                    imm = src_op[1:] # removes the '#'
-                    val = parseConstantUnsigned(imm)
-                    # 0..7 are positions on lower byte
-                    # 8..15 are positions on lower word
-                    if val < 16:
-                        continue
-            elif not s and match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
-                continue
-            if not s and match_instr.group(1) == 'tas':
-                continue  # tas operates only in byte size
-            if not s and match_instr.group(1) in {'muls','mulu','divs','divu','swap'}:
-                continue
             if s and s in {'.b','.w'}:
                 continue  # This line meets the condition, check next line
+            else:
+                if match_instr.group(1) in {'bchg','bclr','bset','btst'}:
+                    match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
+                    src_op = match_bit_instr.group(3)
+                    dst_op = match_bit_instr.group(4)
+                    # if destination is memory then it affects only the first byte
+                    # bit_instr  *,<ea>
+                    if not dst_op.startswith('%d'):
+                        continue
+                    # if destination is a data reg then it spans to all the 32 bits
+                    # bit_instr  #imm,dN
+                    elif src_op.startswith('#'):
+                        imm = src_op[1:] # removes the '#'
+                        val = parseConstantUnsigned(imm)
+                        # 0..7 are positions on lower byte
+                        # 8..15 are positions on lower word
+                        if val < 16:
+                            continue
+                elif match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
+                    continue
+                elif match_instr.group(1) == 'tas':
+                    continue  # tas operates only in byte size
+                elif match_instr.group(1) in {'muls','mulu','divs','divu','swap'}:
+                    continue
+                elif match_instr.group(1) in dbcc_mnemonics_set:
+                    continue
 
         # This line doesn't meet either of previous conditions
         return False
@@ -2917,26 +2952,29 @@ def is_reg_used_as_word_before_overwritten_or_cleared_afterwards(xN: str, i_line
         match_instr = INSTRUCTION_WITH_SIZE_REGEX.match(matching_line)
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
-            if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
-                match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
-                src_op = match_bit_instr.group(3)
-                dst_op = match_bit_instr.group(4)
-                # if destination is memory then it affects only the first byte
-                # bit_instr  *,<ea>
-                if not dst_op.startswith('%d'):
-                    pass
-                # if destination is a data reg then it spans to all the 32 bits
-                # bit_instr  #imm,dN
-                elif src_op.startswith('#'):
-                    imm = src_op[1:] # removes the '#'
-                    val = parseConstantUnsigned(imm)
-                    # 8..15 are positions extending to word
-                    if 8 <= val < 16:
-                        continue
-            if not s and match_instr.group(1) in {'muls','mulu','divs','divu','swap'}:
-                continue
             if s and s in {'.w'}:
                 continue  # This line meets the condition, check next line
+            else:
+                if match_instr.group(1) in {'bchg','bclr','bset','btst'}:
+                    match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
+                    src_op = match_bit_instr.group(3)
+                    dst_op = match_bit_instr.group(4)
+                    # if destination is memory then it affects only the first byte
+                    # bit_instr  *,<ea>
+                    if not dst_op.startswith('%d'):
+                        pass
+                    # if destination is a data reg then it spans to all the 32 bits
+                    # bit_instr  #imm,dN
+                    elif src_op.startswith('#'):
+                        imm = src_op[1:] # removes the '#'
+                        val = parseConstantUnsigned(imm)
+                        # 8..15 are positions extending to word
+                        if 8 <= val < 16:
+                            continue
+                elif match_instr.group(1) in {'muls','mulu','divs','divu','swap'}:
+                    continue
+                elif match_instr.group(1) in dbcc_mnemonics_set:
+                    continue
 
         # This line doesn't meet either of previous conditions
         return False
@@ -2960,28 +2998,29 @@ def is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(xN: str, i_line
         match_instr = INSTRUCTION_WITH_SIZE_REGEX.match(matching_line)
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
-            if not s and match_instr.group(1) in {'bchg','bclr','bset','btst'}:
-                match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
-                src_op = match_bit_instr.group(3)
-                dst_op = match_bit_instr.group(4)
-                # if destination is memory then it affects only the first byte
-                # bit_instr  *,<ea>
-                if not dst_op.startswith('%d'):
-                    continue
-                # if destination is a data reg then it spans to all the 32 bits
-                # bit_instr  #imm,dN
-                elif src_op.startswith('#'):
-                    imm = src_op[1:] # removes the '#'
-                    val = parseConstantUnsigned(imm)
-                    # 0..7 are positions on lower byte
-                    if val < 8:
-                        continue
-            elif not s and match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
-                continue
-            if not s and match_instr.group(1) == 'tas':
-                continue  # tas operates only in byte size
             if s and s in {'.b'}:
                 continue  # This line meets the condition, check next line
+            else:
+                if match_instr.group(1) in {'bchg','bclr','bset','btst'}:
+                    match_bit_instr = bit_operation_over_ea_pattern.match(matching_line)
+                    src_op = match_bit_instr.group(3)
+                    dst_op = match_bit_instr.group(4)
+                    # if destination is memory then it affects only the first byte
+                    # bit_instr  *,<ea>
+                    if not dst_op.startswith('%d'):
+                        continue
+                    # if destination is a data reg then it spans to all the 32 bits
+                    # bit_instr  #imm,dN
+                    elif src_op.startswith('#'):
+                        imm = src_op[1:] # removes the '#'
+                        val = parseConstantUnsigned(imm)
+                        # 0..7 are positions on lower byte
+                        if val < 8:
+                            continue
+                elif match_instr.group(1) in {'scc','scs','seq','sf','sge','sgt','shi','shs','sle','slo','sls','slt','smi','sne','spl','st','svc','svs'}:
+                    continue
+                elif match_instr.group(1) == 'tas':
+                    continue  # tas operates only in byte size
 
         # This line doesn't meet either of previous conditions
         return False
@@ -4181,9 +4220,9 @@ def is_label_within_8_bytes_range(label: str, i_line: int, lines: list[str], mod
 
 def is_dN_set_for_ccr_for_bcc(lines: list[str], modified_lines: list[str], dN: str, target_label: str, control_flow_dict: dict[str, ControlFlowPosInArray]) -> bool:
     """
-    Explores the context from where the code jumps to target_label, in search of any setup of dN for CCR flags.
+    Explores the context from where the code jumps into target_label, in search of any setup of dN for CCR flags.
     Returns False if dN wasn't set as target by an instruction that sets CCR flags N,Z,V,C for BCC instruction.
-    Returns False if CCR flags N,Z,V,C were set before dN setup it is.
+    Returns False if CCR flags N,Z,V,C were set before dN setup does it.
     Returns True if none of the above happens.
     """
     if target_label not in control_flow_dict:
@@ -14281,11 +14320,12 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     diff = mem_value_2_eval_ops - mem_value_1_eval_ops
                     abs_diff = abs(diff)
                     if abs_diff == 1 or abs_diff == 2 or abs_diff == 4:
-                        new_line_B = ''
-                        if diff > 0:
-                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}+{str(abs_diff)}'
-                        else:  # diff < 0
-                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}-{str(abs_diff)}'
+                        new_disp = symbolName_1_op+diff
+                        new_line_B = line_B  # just in case
+                        if new_disp > 0:
+                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}+{new_disp}'
+                        elif new_disp < 0:
+                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}{new_disp}'
                         line_B = new_line_B
                         modified_lines[-1] = line_B
                         # Continue with next pattern
