@@ -55,6 +55,7 @@
 # jvs      |   bvs
 # jvc      |   bvc
 # jra      |   bra
+# jbsr     |   jsr or brs (decided by the compiler). jbsr is used in manual asm.
 # -----------------
 
 import os
@@ -183,8 +184,7 @@ USE_AGGRESSIVE_REPLACE_LONG_INDIRECT_ADDRESSING_BY_WORD = False
 # Value 1 disables multi line optimizations.
 MULTIPLE_LINES_OPTIMIZATION_LIMIT = 8
 
-# Up to how may consecutive lines we cover searching for re use an address reg plus an offset to replace 
-# a load of a constant. Using bigger values increase considerably the time of analysis.
+# Max limit for consecutive lines searching for re use of an address reg plus an offset to replace a load of symbol or memory.
 SYMBOL_OR_MEM_LOAD_BY_OFFSET_WINDOW_MAX_SIZE = 64
 
 # Helps to identify the many invocations of the plugin when gcc produce multi lto objects.
@@ -649,9 +649,16 @@ CONDITIONAL_CONTROL_FLOW_REGEX = re.compile(
     r'(?:\.[bsw])?\s+'
     r'([0-9a-zA-Z_\.]+)(?:\.[bwl])?\s*(?:;.*)?$'
 )
+# Specifically used for signed comparisons
+SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX = re.compile(
+    r'^\s*'
+    r'[bj](?:ge|gt|le|lt|mi|pl)'
+    r'(?:\.[bsw])?\s+'
+    r'([0-9a-zA-Z_\.]+)(?:\.[bwl])?\s*(?:;.*)?$'
+)
 # Unconditional instructions. We only want to capture all the different dN/aN registers.
 UNCONDITIONAL_CONTROL_FLOW_REGEX = re.compile(
-    r'^\s*(jmp|bra|jra|bsr|jsr)(?:\.[bsw])?\s+'
+    r'^\s*(jmp|bra|jra|bsr|jbsr|jsr)(?:\.[bsw])?\s+'
     r'('
         r'(?:-?[0-9a-zA-Z_\.]+\(%pc,%[ad][0-7](?:\.[bwl])?\))'  # label_or_disp(pc,xN[.s])
         r'|'
@@ -1097,7 +1104,7 @@ def in_an_interrupt_routine(i_line: int, lines: list[str], modified_lines: list[
 
 def get_function_name(i_line: int, lines: list[str]) -> str:
     """
-    Get the funciton name of current subroutine.
+    Get the function name of current subroutine.
     """
     start_idx = i_line - 1
     end_idx = 0
@@ -1270,17 +1277,17 @@ def find_free_after_use_register(excludes: list[str], i_line: int, lines: list[s
                     control_visited.add(label)
                     continue
 
-            # If is an unconditional branch jmp/bra/bsr/jsr
+            # If is an unconditional branch jmp/bra/bsr/jbsr/jsr
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr','bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -1562,14 +1569,14 @@ def find_unused_register(excludes: list[str], i_line: int, lines: list[str], mod
 
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label (might be a function name which won't be in control_flow_dict)
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr', 'bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -1822,14 +1829,14 @@ def find_regs_holding_zero(i_line: int, lines: list[str], modified_lines: list[s
 
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label (might be a function name which won't be in control_flow_dict)
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr', 'bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -2303,14 +2310,14 @@ def is_reg_used_before_overwritten_cleared_after_label_definition(xN: str, i_lin
 
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label (might be a function name which won't be in control_flow_dict)
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr', 'bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -2506,14 +2513,14 @@ def can_code_reach_label_definition_location(i_line: int, lines: list[str], modi
 
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label (might be a function name which won't be in control_flow_dict)
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr', 'bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -2665,14 +2672,14 @@ def get_lines_where_reg_is_used_before_overwritten_or_cleared_afterwards(xN: str
 
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label (might be a function name which won't be in control_flow_dict)
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr', 'bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -2843,11 +2850,13 @@ def is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(xN: str
     if len(matching_lines) == 0:
         return False
 
+    xN_as_indirection = xN+".w)"
+
     # Ensure all lines are using the reg xN as word or byte
     for matching_line in matching_lines:
 
-        # Condition 1: Check if the register is used in any indirection: 'xN.s)'
-        if xN+".b)" in matching_line or xN+".w)" in matching_line:
+        # Condition 1: Check if the register is used in any indirection: 'xN.w)'
+        if xN_as_indirection in matching_line:
              continue  # This line meets this condition, check next line
 
         # Condition 2: Check for the instruction size
@@ -2895,11 +2904,13 @@ def is_reg_used_as_word_before_overwritten_or_cleared_afterwards(xN: str, i_line
     if len(matching_lines) == 0:
         return False
 
+    xN_as_indirection = xN+".w)"
+
     # Ensure all lines are using the reg xN as word or byte
     for matching_line in matching_lines:
 
-        # Condition 1: Check if the register is used in any indirection: 'xN.s)'
-        if xN+".w)" in matching_line:
+        # Condition 1: Check if the register is used in any indirection: 'xN.w)'
+        if xN_as_indirection in matching_line:
              continue  # This line meets this condition, check next line
 
         # Condition 2: Check for the instruction size
@@ -2945,11 +2956,7 @@ def is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(xN: str, i_line
     # Ensure all lines are using the reg xN as word or byte
     for matching_line in matching_lines:
 
-        # Condition 1: Check if the register is used in any indirection: 'xN.s)'
-        if xN+".b)" in matching_line:
-             continue  # This line meets this condition, check next line
-
-        # Condition 2: Check for the instruction size
+        # Condition 1: Check for the instruction size
         match_instr = INSTRUCTION_WITH_SIZE_REGEX.match(matching_line)
         if match_instr:
             s = match_instr.group(2)  # size comes in format '.s'
@@ -3455,7 +3462,7 @@ def if_reg_not_used_anymore_then_remove_from_push_pop(xN: str, i_line: int, line
     uncomment_last_N_lines(modified_lines, ignore_N_previous_lines)
 
 jsr_aN_pattern = re.compile(
-    r'^\s*jsr\s+\((%a[0-7])\)'
+    r'^\s*(?:jsr|jbsr)\s+\((%a[0-7])\)'
 )
 lea_subroutine_into_aN_pattern = re.compile(
     r'^\s*lea\s+([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])'
@@ -3545,14 +3552,14 @@ def replace_remaining_jsr_aN_calls(aN: str, i_line: int, lines: list[str], modif
 
             elif match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
                 # Jumping into a routine?
-                if match.group(1) in {'jsr', 'bsr'}:
+                if match.group(1) in {'jsr', 'bsr', 'jbsr'}:
                     pass
                 elif match.group(1) in {'bra', 'jra', 'jmp'}:
                     # Get the target label (might be a function name which won't be in control_flow_dict)
                     label = match.group(2)
                     # Sometimes the label is a function name and the instruction is jmp/bra (due to optimizations).
                     if label in declared_functions_all_set:
-                        # Same behavior than when instruction is in {'jsr', 'bsr'}
+                        # Same behavior than when instruction is in {'jsr', 'bsr', 'jbsr'}
                         pass
                     # Also might be a (aN) or label_or_disp(pc,xN.s) which are not considered a label.
                     elif label not in control_flow_dict:
@@ -3782,7 +3789,7 @@ INSTR_BASE_SIZES_IN_WORDS = {
     'divs': 1, 'divu': 1, 
     'eor': 1, 'eori': 1, 'exg': 1, 'ext': 1,     
     'jcc': 1, 'jcs': 1, 'jeq': 1, 'jge': 1, 'jgt': 1, 'jhi': 1, 'jhs': 1, 'jle': 1, 'jlo': 1, 'jls': 1, 'jlt': 1, 'jmi': 1, 
-    'jmp': 1, 'jne': 1, 'jpl': 1, 'jra': 1, 'jsr': 1, 'jvc': 1, 'jvs': 1, 
+    'jmp': 1, 'jne': 1, 'jpl': 1, 'jra': 1, 'jsr': 1, 'jbsr': 1, 'jvc': 1, 'jvs': 1, 
     'lea': 1, 'link': 1, 'lsl': 1, 'lsr': 1, 'movea': 1, 'move': 1, 'movem': 2, 'movm': 2, 'movep': 2, 'moveq': 1, 
     'muls': 1, 'mulu': 1, 
     'nbcd': 1, 'neg': 1, 'negx': 1, 'not': 1, 'or': 1, 'ori': 1, 'pea': 1, 'rol': 1, 'ror': 1, 'roxl': 1, 'roxr': 1, 
@@ -3833,6 +3840,7 @@ bcc_or_jcc_instructions = {
     'jcc','jcs','jeq','jge','jgt','jhi','jhs','jle','jlo','jls','jlt','jmi','jne','jpl','jvc','jvs'
 }
 
+# Here we don't consider jbsr (existing in manual asm) since is the compiler who decides if it turns into a bsr or jsr.
 unconditional_short_instructions = {'bra','jra','bsr'}
 
 def classify_operand(instr_op_base: str, op_size: str, operator: str) -> str | None:
@@ -4548,7 +4556,7 @@ pea_0wl_pattern = re.compile(
     r'^(\s*)pea(\s+)0(\.[wl])?'
 )
 
-def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-8]
     line_B = modified_lines[-7]
@@ -4583,6 +4591,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                             if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_D, dN):
                                 if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_E, dN):
                                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_F, dN):
+                                        is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_H) != None
                                         # No size? then deduce from instruction
                                         size_deducted = False
                                         if s == '':
@@ -4622,7 +4631,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                             return (optimized_lines, 8)
                                         # Different instruction size. Check if we can use size s_tst in the first instruction.
                                         # But avoid pre-decrement and post-increment.
-                                        elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                        elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                             ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), '')
                                             is_replacement_valid = False
                                             # We can't move a byte from aN or SP regs
@@ -4721,6 +4730,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                         if matchF:
                                             ea_F = next((matchF.group(i) for i in range(4, 10) if matchF.group(i)), '')
                                         if dN != dM and dN != dP and dN != dQ and dN != dR and dN != dS and dN not in ea_B and dN not in ea_C and dN not in ea_D and dN not in ea_E and dN not in ea_F and dM not in ea_A and dP not in ea_A and dQ not in ea_A and dR not in ea_A and dS not in ea_A:
+                                            is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_H) != None
                                             # No size? then deduce from instruction
                                             size_deducted = False
                                             if s == '':
@@ -4761,7 +4771,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                                 return (optimized_lines, 8)
                                             # Different instruction size. Check if we can use size s_tst in the first instruction.
                                             # But avoid pre-decrement and post-increment.
-                                            elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                            elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                                 ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                                 is_replacement_valid = False
                                                 # We can't move a byte from aN or SP regs
@@ -4826,6 +4836,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                             if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_D, dN):
                                 if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_E, dN):
                                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_F, dN):
+                                        is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_H) != None
                                         # No size? then deduce from instruction
                                         size_deducted = False
                                         if s == '':
@@ -4841,7 +4852,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                             return (optimized_lines, 8)
                                         # Different instruction size. Check if we can use size s_tst in the first instruction.
                                         # But avoid pre-decrement and post-increment.
-                                        elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                        elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                             is_replacement_valid = False
                                             if (s == 'l' or s == 'w') and s_tst == 'b':
                                                 if is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 8, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
@@ -4915,6 +4926,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                         if matchF:
                                             ea_F = next((matchF.group(i) for i in range(4, 10) if matchF.group(i)), '')
                                         if dN != dM and dN != dP and dN != dQ and dN != dR and dN != dS and dN not in ea_B and dN not in ea_C and dN not in ea_D and dN not in ea_E and dN not in ea_F and dM not in ea_A and dP not in ea_A and dQ not in ea_A and dR not in ea_A and dS not in ea_A:
+                                            is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_H) != None
                                             # No size? then deduce from instruction
                                             size_deducted = False
                                             if s == '':
@@ -4931,7 +4943,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
                                                 return (optimized_lines, 8)
                                             # Different instruction size. Check if we can use size s_tst in the first instruction.
                                             # But avoid pre-decrement and post-increment.
-                                            elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                            elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                                 is_replacement_valid = False
                                                 # We can't move a byte from aN or SP regs
                                                 if (s == 'l' or s == 'w') and s_tst == 'b':
@@ -5045,7 +5057,7 @@ def optimizeMultiLines_8 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-7]
     line_B = modified_lines[-6]
@@ -5078,6 +5090,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                         if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_C, dN):
                             if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_D, dN):
                                 if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_E, dN):
+                                    is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_G) != None
                                     # No size? then deduce from instruction
                                     size_deducted = False
                                     if s == '':
@@ -5117,7 +5130,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                         return (optimized_lines, 7)
                                     # Different instruction size. Check if we can use size s_tst in the first instruction.
                                     # But avoid pre-decrement and post-increment.
-                                    elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                    elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                         ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                         is_replacement_valid = False
                                         # We can't move a byte from aN or SP regs
@@ -5208,6 +5221,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                     if matchE:
                                         ea_E = next((matchE.group(i) for i in range(4, 10) if matchE.group(i)), '')
                                     if dN != dM and dN != dP and dN != dQ and dN != dR and dN not in ea_B and dN not in ea_C and dN not in ea_D and dN not in ea_E and dM not in ea_A and dP not in ea_A and dQ not in ea_A and dR not in ea_A:
+                                        is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_G) != None
                                         # No size? then deduce from instruction
                                         size_deducted = False
                                         if s == '':
@@ -5248,7 +5262,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                             return (optimized_lines, 7)
                                         # Different instruction size. Check if we can use size s_tst in the first instruction.
                                         # But avoid pre-decrement and post-increment.
-                                        elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                        elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                             ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                             is_replacement_valid = False
                                             # We can't move a byte from aN or SP regs
@@ -5312,6 +5326,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                         if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_C, dN):
                             if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_D, dN):
                                 if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_E, dN):
+                                    is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_G) != None
                                     # No size? then deduce from instruction
                                     size_deducted = False
                                     if s == '':
@@ -5327,7 +5342,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                         return (optimized_lines, 7)
                                     # Different instruction size. Check if we can use size s_tst in the first instruction.
                                     # But avoid pre-decrement and post-increment.
-                                    elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                    elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                         is_replacement_valid = False
                                         if (s == 'l' or s == 'w') and s_tst == 'b':
                                             if is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 7, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
@@ -5393,6 +5408,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                     if matchE:
                                         ea_E = next((matchE.group(i) for i in range(4, 10) if matchE.group(i)), '')
                                     if dN != dM and dN != dP and dN != dQ and dN != dR and dN not in ea_B and dN not in ea_C and dN not in ea_D and dN not in ea_E and dM not in ea_A and dP not in ea_A and dQ not in ea_A and dR not in ea_A:
+                                        is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_G) != None
                                         # No size? then deduce from instruction
                                         size_deducted = False
                                         if s == '':
@@ -5409,7 +5425,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
                                             return (optimized_lines, 7)
                                         # Different instruction size. Check if we can use size s_tst in the first instruction.
                                         # But avoid pre-decrement and post-increment.
-                                        elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                        elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                             is_replacement_valid = False
                                             # We can't move a byte from aN or SP regs
                                             if (s == 'l' or s == 'w') and s_tst == 'b':
@@ -5786,7 +5802,7 @@ def optimizeMultiLines_7 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-6]
     line_B = modified_lines[-5]
@@ -5817,6 +5833,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_B, dN):
                         if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_C, dN):
                             if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_D, dN):
+                                is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_F) != None
                                 # No size? then deduce from instruction
                                 size_deducted = False
                                 if s == '':
@@ -5856,7 +5873,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 6)
                                 # Different instruction size. Check if we can use size s_tst in the first instruction.
                                 # But avoid pre-decrement and post-increment.
-                                elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                     ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                     is_replacement_valid = False
                                     # We can't move a byte from aN or SP regs
@@ -5939,6 +5956,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                 if matchD:
                                     ea_D = next((matchD.group(i) for i in range(4, 10) if matchD.group(i)), '')
                                 if dN != dM and dN != dP and dN != dQ and dN not in ea_B and dN not in ea_C and dN not in ea_D and dM not in ea_A and dP not in ea_A and dQ not in ea_A:
+                                    is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_F) != None
                                     # No size? then deduce from instruction
                                     size_deducted = False
                                     if s == '':
@@ -5979,7 +5997,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                         return (optimized_lines, 6)
                                     # Different instruction size. Check if we can use size s_tst in the first instruction.
                                     # But avoid pre-decrement and post-increment.
-                                    elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                    elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                         ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                         is_replacement_valid = False
                                         # We can't move a byte from aN or SP regs
@@ -6042,6 +6060,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_B, dN):
                         if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_C, dN):
                             if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_D, dN):
+                                is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_F) != None
                                 # No size? then deduce from instruction
                                 size_deducted = False
                                 if s == '':
@@ -6057,7 +6076,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 6)
                                 # Different instruction size. Check if we can use size s_tst in the first instruction.
                                 # But avoid pre-decrement and post-increment.
-                                elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                     is_replacement_valid = False
                                     if (s == 'l' or s == 'w') and s_tst == 'b':
                                         if is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 6, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
@@ -6115,6 +6134,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                 if matchC:
                                     ea_D = next((matchD.group(i) for i in range(4, 10) if matchD.group(i)), '')
                                 if dN != dM and dN != dP and dN != dQ and dN not in ea_B and dN not in ea_C and dN not in ea_D and dM not in ea_A and dP not in ea_A and dQ not in ea_A:
+                                    is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_F) != None
                                     # No size? then deduce from instruction
                                     size_deducted = False
                                     if s == '':
@@ -6131,7 +6151,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                         return (optimized_lines, 6)
                                     # Different instruction size. Check if we can use size s_tst in the first instruction.
                                     # But avoid pre-decrement and post-increment.
-                                    elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                    elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                         is_replacement_valid = False
                                         # We can't move a byte from aN or SP regs
                                         if (s == 'l' or s == 'w') and s_tst == 'b':
@@ -6895,7 +6915,7 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-5]
     line_B = modified_lines[-4]
@@ -6924,6 +6944,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                 if matchE:
                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_B, dN):
                         if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_C, dN):
+                            is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_E) != None
                             # No size? then deduce from instruction
                             size_deducted = False
                             if s == '':
@@ -6963,7 +6984,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 return (optimized_lines, 5)
                             # Different instruction size. Check if we can use size s_tst in the first instruction.
                             # But avoid pre-decrement and post-increment.
-                            elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                            elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                 ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                 is_replacement_valid = False
                                 # We can't move a byte from aN or SP regs
@@ -7038,6 +7059,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                             if matchC:
                                 ea_C = next((matchC.group(i) for i in range(4, 10) if matchC.group(i)), '')
                             if dN != dM and dN != dP and dN not in ea_B and dN not in ea_C and dM not in ea_A and dP not in ea_A:
+                                is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_E) != None
                                 # No size? then deduce from instruction
                                 size_deducted = False
                                 if s == '':
@@ -7078,7 +7100,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 5)
                                 # Different instruction size. Check if we can use size s_tst in the first instruction.
                                 # But avoid pre-decrement and post-increment.
-                                elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                     ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                     is_replacement_valid = False
                                     # We can't move a byte from aN or SP regs
@@ -7140,6 +7162,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                 if matchE:
                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_B, dN):
                         if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_C, dN):
+                            is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_E) != None
                             # No size? then deduce from instruction
                             size_deducted = False
                             if s == '':
@@ -7155,7 +7178,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 return (optimized_lines, 5)
                             # Different instruction size. Check if we can use size s_tst in the first instruction.
                             # But avoid pre-decrement and post-increment.
-                            elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                            elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                 is_replacement_valid = False
                                 if (s == 'l' or s == 'w') and s_tst == 'b':
                                     if is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 5, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
@@ -7205,6 +7228,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                             if matchC:
                                 ea_C = next((matchC.group(i) for i in range(4, 10) if matchC.group(i)), '')
                             if dN != dM and dN != dP and dN not in ea_B and dN not in ea_C and dM not in ea_A and dP not in ea_A:
+                                is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_E) != None
                                 # No size? then deduce from instruction
                                 size_deducted = False
                                 if s == '':
@@ -7221,7 +7245,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 5)
                                 # Different instruction size. Check if we can use size s_tst in the first instruction.
                                 # But avoid pre-decrement and post-increment.
-                                elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                                elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                     is_replacement_valid = False
                                     # We can't move a byte from aN or SP regs
                                     if (s == 'l' or s == 'w') and s_tst == 'b':
@@ -8311,7 +8335,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-4]
     line_B = modified_lines[-3]
@@ -8338,6 +8362,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                 matchD = CONDITIONAL_CONTROL_FLOW_REGEX.match(line_D)
                 if matchD:
                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_B, dN):
+                        is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_D) != None
                         # No size? then deduce from instruction
                         size_deducted = False
                         if s == '':
@@ -8377,7 +8402,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             return (optimized_lines, 4)
                         # Different instruction size. Check if we can use size s_tst in the first instruction.
                         # But avoid pre-decrement and post-increment.
-                        elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                        elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                             ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                             is_replacement_valid = False
                             # We can't move a byte from aN or SP regs
@@ -8444,6 +8469,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                         if matchB:
                             ea_B = next((matchB.group(i) for i in range(4, 10) if matchB.group(i)), '')
                         if dN != dM and dN not in ea_B and dM not in ea_A:
+                            is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_D) != None
                             # No size? then deduce from instruction
                             size_deducted = False
                             if s == '':
@@ -8484,7 +8510,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                 return (optimized_lines, 4)
                             # Different instruction size. Check if we can use size s_tst in the first instruction.
                             # But avoid pre-decrement and post-increment.
-                            elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                            elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                 ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                                 is_replacement_valid = False
                                 # We can't move a byte from aN or SP regs
@@ -8545,6 +8571,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                 matchD = CONDITIONAL_CONTROL_FLOW_REGEX.match(line_D)
                 if matchD:
                     if RedundantTestResult.VALID == get_validation_for_redundant_tst_optimization(i_line, lines, modified_lines, line_B, dN):
+                        is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_D) != None
                         # No size? then deduce from instruction
                         size_deducted = False
                         if s == '':
@@ -8560,7 +8587,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             return (optimized_lines, 4)
                         # Different instruction size. Check if we can use size s_tst in the first instruction.
                         # But avoid pre-decrement and post-increment.
-                        elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                        elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                             is_replacement_valid = False
                             if (s == 'l' or s == 'w') and s_tst == 'b':
                                 if is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 4, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
@@ -8602,6 +8629,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                         if matchB:
                             ea_B = next((matchB.group(i) for i in range(4, 10) if matchB.group(i)), '')
                         if dN != dM and dN not in ea_B and dM not in ea_A:
+                            is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_D) != None
                             # No size? then deduce from instruction
                             size_deducted = False
                             if s == '':
@@ -8618,7 +8646,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                 return (optimized_lines, 4)
                             # Different instruction size. Check if we can use size s_tst in the first instruction.
                             # But avoid pre-decrement and post-increment.
-                            elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                            elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                                 is_replacement_valid = False
                                 # We can't move a byte from aN or SP regs
                                 if (s == 'l' or s == 'w') and s_tst == 'b':
@@ -9877,7 +9905,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             return (optimized_lines, 4)
 
     # Tail recursion for BSR/JSR or exploiting PEA opportunities.
-    bsr_jsr_routine = r'^(\s*)(bsr|jsr)(\.[bsw])?(\s+)([0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    bsr_jsr_routine = r'^(\s*)(bsr|bjsr|jsr)(\.[bsw])?(\s+)([0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
     matchA = re_match(bsr_jsr_routine, line_A)
     if matchA:
 
@@ -9896,7 +9924,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                 subr2 = ''.join(matchB.group(i) for i in range(5, 9) if matchB.group(i))
                 subr3 = ''.join(matchC.group(i) for i in range(5, 9) if matchC.group(i))
                 last_instr = "jmp"
-                if not matchA.group(2) == "jsr":
+                if not matchA.group(2) in {"jbsr","jsr"}:
                     last_instr = "bra"
                     if matchA.group(3):
                         last_instr = f'bra{matchA.group(3)}'
@@ -10758,7 +10786,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-3]
     line_B = modified_lines[-2]
@@ -10783,6 +10811,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                 s_tst = matchB.group(1)
                 matchC = CONDITIONAL_CONTROL_FLOW_REGEX.match(line_C)
                 if matchC:
+                    is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_C) != None
                     # No size? then deduce from instruction
                     size_deducted = False
                     if s == '':
@@ -10822,7 +10851,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                         return (optimized_lines, 3)
                     # Different instruction size. Check if we can use size s_tst in the first instruction.
                     # But avoid pre-decrement and post-increment.
-                    elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                    elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                         ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
                         is_replacement_valid = False
                         # We can't move a byte from aN or SP regs
@@ -10881,6 +10910,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                 s_tst = matchB.group(1)
                 matchC = CONDITIONAL_CONTROL_FLOW_REGEX.match(line_C)
                 if matchC:
+                    is_a_signed_branch = SIGNED_CONDITIONAL_CONTROL_BRANCH_REGEX.match(line_C) != None
                     # No size? then deduce from instruction
                     size_deducted = False
                     if s == '':
@@ -10896,7 +10926,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                         return (optimized_lines, 3)
                     # Different instruction size. Check if we can use size s_tst in the first instruction.
                     # But avoid pre-decrement and post-increment.
-                    elif not size_deducted and "-(" not in line_A and ")+" not in line_A:
+                    elif not size_deducted and not is_a_signed_branch and "-(" not in line_A and ")+" not in line_A:
                         is_replacement_valid = False
                         if (s == 'l' or s == 'w') and s_tst == 'b':
                             if is_reg_used_as_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 3, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
@@ -11347,7 +11377,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 3)
 
     # Tail recursion for BSR/JSR or exploiting PEA opportunities.
-    bsr_jsr_routine = r'^(\s*)(bsr|jsr)(\.[bsw])?(\s+)([0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    bsr_jsr_routine = r'^(\s*)(bsr|bjsr|jsr)(\.[bsw])?(\s+)([0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
     matchA = re_match(bsr_jsr_routine, line_A)
     if matchA:
 
@@ -11362,7 +11392,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                 subr1 = ''.join(matchA.group(i) for i in range(5, 9) if matchA.group(i))
                 subr2 = ''.join(matchB.group(i) for i in range(5, 9) if matchB.group(i))
                 last_instr = "jmp"
-                if not matchA.group(2) == "jsr":
+                if not matchA.group(2) in {"jbsr","jsr"}:
                     last_instr = "bra"
                     if matchA.group(3):
                         last_instr = f'bra{matchA.group(3)}'
@@ -12405,7 +12435,7 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
 
     line_A = modified_lines[-2]
     line_B = modified_lines[-1]
@@ -12742,7 +12772,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                     return ([optimized_line], 2)
 
     # Tail recursion for JSR/BSR or exploiting PEA opportunities
-    matchA = re_match(r'^(\s*)(bsr|jsr)(\.[bsw])?(\s+)([0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$', line_A)
+    matchA = re_match(r'^(\s*)(bsr|bjsr|jsr)(\.[bsw])?(\s+)([0-9a-zA-Z_\.]+)(\.[bwl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$', line_A)
     if matchA:
         s_branch = '' if not matchA.group(3) else matchA.group(3)
         subr = ''.join(matchA.group(i) for i in range(5, 9) if matchA.group(i))
@@ -12762,7 +12792,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
             # Tail recursion. Replace JSR+RTS by JMP
             # jsr subr         ->    jmp   subr         ; Saves 24 cycles. Different stack depth.
             # rts
-            if matchA.group(2) == 'jsr':                
+            if matchA.group(2) in {"jbsr","jsr"}:
                 optimized_lines = [
                     f'{matchA.group(1)}jmp{matchA.group(4)}{subr}'
                 ]
@@ -12777,10 +12807,11 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
         if matchA:
             subr = ''.join(matchA.group(i) for i in range(3, 7) if matchA.group(i))
             aN = matchA.group(7)
-            matchB = re_match(r'^\s*jsr\s+\((%a[0-7])\)\s*(?:;.*)?$', line_B)
-            if matchB and aN == matchB.group(1):
+            matchB = re_match(r'^\s*(jsr|bjsr)\s+\((%a[0-7])\)\s*(?:;.*)?$', line_B)
+            if matchB and aN == matchB.group(2):
+                instr = matchB.group(1)
                 optimized_lines = [
-                    f'{matchA.group(1)}jsr{matchA.group(2)}{subr}'
+                    f'{matchA.group(1)}{instr}{matchA.group(2)}{subr}'
                 ]
                 count_replacements = count_replace_remaining_jsr_aN_calls(aN, i_line, lines, modified_lines, subr, optimized_lines[0], 2)
                 count_replacements += 1  # First replacement is the one we made in optimized_lines[]
@@ -12796,10 +12827,11 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
         if matchA:
             subr = ''.join(matchA.group(i) for i in range(4, 8) if matchA.group(i))
             aN = matchA.group(8)
-            matchB = re_match(r'^\s*jsr\s+\((%a[0-7])\)\s*(?:;.*)?$', line_B)
-            if matchB and aN == matchB.group(1):
+            matchB = re_match(r'^\s*(jsr|jbsr)\s+\((%a[0-7])\)\s*(?:;.*)?$', line_B)
+            if matchB and aN == matchB.group(2):
+                instr = matchB.group(1)
                 optimized_lines = [
-                    f'{matchA.group(1)}jsr{matchA.group(3)}{subr}'
+                    f'{matchA.group(1)}{instr}{matchA.group(3)}{subr}'
                 ]
                 count_replacements = count_replace_remaining_jsr_aN_calls(aN, i_line, lines, modified_lines, subr, optimized_lines[0], 2)
                 count_replacements += 1  # First replacement is the one we made in optimized_lines[]
@@ -14219,6 +14251,44 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                         f'{matchA.group(1)}move.w{matchA.group(2)}{xM},-(%sp)'
                     ]
                     return (optimized_lines, 2)
+
+    # Clearing consecutive memory from different symbols.
+    # clr.s   symbolName_1     ->    clr.s symbolName_1      ; See next pattern.
+    # clr.s   symbolName_2           clr.s symbolName_1 +/- 1/2/4
+    # Where symbolName_1 +/- 1/2/4 = symbolName_2. Use mem_addr_by_symbolName_dict to get their addresses.
+    # This modification allows the use of the next pattern.
+    matchA = clr_symbol_pattern.match(line_A)
+    if matchA:
+        matchB = clr_symbol_pattern.match(line_B)
+        if matchB:
+            sA = matchA.group(2)
+            sB = matchB.group(2)
+            symbolName_1 = ''.join(matchA.group(i) for i in range(4, 6) if matchA.group(i))
+            symbolName_2 = ''.join(matchB.group(i) for i in range(4, 6) if matchB.group(i))
+            op_1_str = '' if not matchA.group(6) else matchA.group(6)
+            op_2_str = '' if not matchB.group(6) else matchB.group(6)
+            symbolName_1_op = 0 if not op_1_str else int(op_1_str)
+            symbolName_2_op = 0 if not op_2_str else int(op_2_str)
+
+            if symbolName_1 != symbolName_2:
+                if symbolName_1 in mem_addr_by_symbolName_dict and symbolName_2 in mem_addr_by_symbolName_dict:
+                    # mem_addr_by_symbolName_dict returns an address in a string with leading '0x'
+                    mem_addr_1 = parseConstantSigned(mem_addr_by_symbolName_dict[symbolName_1], 32)
+                    mem_addr_2 = parseConstantSigned(mem_addr_by_symbolName_dict[symbolName_2], 32)
+                    mem_value_1_eval_ops = mem_addr_1 + symbolName_1_op
+                    mem_value_2_eval_ops = mem_addr_2 + symbolName_2_op
+
+                    diff = mem_value_2_eval_ops - mem_value_1_eval_ops
+                    abs_diff = abs(diff)
+                    if abs_diff == 1 or abs_diff == 2 or abs_diff == 4:
+                        new_line_B = ''
+                        if diff > 0:
+                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}+{str(abs_diff)}'
+                        else:  # diff < 0
+                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}-{str(abs_diff)}'
+                        line_B = new_line_B
+                        modified_lines[-1] = line_B
+                        # Continue with next pattern
 
     # Clearing consecutive memory from same symbolName.
     matchA = clr_symbol_pattern.match(line_A)
@@ -15803,7 +15873,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
 
     return (None, 0)
 
-def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified_lines: list[str], current_pass: int) -> tuple[list[str] | None, int]:
+def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified_lines: list[str], mem_addr_by_symbolName_dict: dict[str, str], current_pass: int) -> tuple[list[str] | None, int]:
     """
     Detect optimization opportunities that span multiple lines.
     Returns a tuple of (optimized_lines, lines_to_remove) if pattern matches, (None, 0) otherwise.
@@ -15828,7 +15898,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_8(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_8(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         # Check for patterns whenever we have at least 7 lines
         case 7:
@@ -15844,7 +15914,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_7(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_7(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         # Check for patterns whenever we have at least 6 lines
         case 6:
@@ -15859,7 +15929,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_6(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_6(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         # Check for patterns whenever we have at least 5 lines
         case 5:
@@ -15873,7 +15943,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_5(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_5(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         # Check for patterns whenever we have at least 4 lines
         case 4:
@@ -15886,7 +15956,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_4(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_4(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         # Check for patterns whenever we have at least 3 lines
         case 3:
@@ -15898,7 +15968,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_3(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_3(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         # Check for patterns whenever we have at least 2 lines
         case 2:
@@ -15909,7 +15979,7 @@ def optimizeMultiLines(multi_limit: int, i_line: int, lines: list[str], modified
                     modified_lines[-1].endswith(SKIP_OPTIMIZATION_FLAG)):
                     return (None, 0)
 
-            return optimizeMultiLines_2(i_line, lines, modified_lines, current_pass)
+            return optimizeMultiLines_2(i_line, lines, modified_lines, mem_addr_by_symbolName_dict, current_pass)
 
         case _:
             pass
@@ -17840,7 +17910,7 @@ def optimizeSingleLine_MovemWithSingleRegister(line: str, i_line: int, lines: li
 # Adding (?![^;#\n]*[-+]) at the end which is a negative lookahead that ensures the target label is 
 # not followed by any characters (except ';', '#', 'newlines') containing - or +.
 shorten_branches_pattern = re.compile(
-    r'^(\s*)(bcc|bcs|beq|bge|bgt|bhi|bhs|ble|blo|bls|blt|bmi|bne|bpl|bra|bsr|bvc|bvs|jcc|jcs|jeq|jge|jgt|jhi|jhs|jle|jlo|jls|jlt|jmi|jne|jpl|jra|jsr|jvc|jvs)(\.[sbw])?'
+    r'^(\s*)(bcc|bcs|beq|bge|bgt|bhi|bhs|ble|blo|bls|blt|bmi|bne|bpl|bra|bsr|bvc|bvs|jcc|jcs|jeq|jge|jgt|jhi|jhs|jle|jlo|jls|jlt|jmi|jne|jpl|jra|jsr|jbsr|jvc|jvs)(\.[sbw])?'
     r'(\s+)([0-9a-zA-Z_\.]+)(?![^;#\n]*[-+])'
 )
 
@@ -18076,7 +18146,7 @@ def optimize_asm(input_lines: list[str], symbols_filename: str | None, current_p
                 # Find optimizations spanning multiple lines
                 prev_rem_end = rem_end
                 optimized_multilines, lines_to_remove = optimizeMultiLines(
-                    multi_span_size, i_line-1, input_lines, modified_multi_lines, current_pass
+                    multi_span_size, i_line-1, input_lines, modified_multi_lines, mem_addr_by_symbolName_dict, current_pass
                 )
                 diff_lines = len(input_lines) - prev_rem_end
                 rem_end += diff_lines  # Adjust new limit
@@ -18423,7 +18493,7 @@ def process_non_used_and_single_use_functions(lines: list[str]) -> tuple[int, in
         # Is calling one of the declared functions?
         if uncond_match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
             func_name = uncond_match.group(2)
-            # Skip jsr/jmp (aN)
+            # Skip jsr/jbsr/jmp (aN)
             if func_name.startswith('%a'):
                 continue
             if func_name in declared_functions_all_set:
@@ -18432,7 +18502,7 @@ def process_non_used_and_single_use_functions(lines: list[str]) -> tuple[int, in
                 # Increment by 1 the counter tracking called functions
                 functions_called_counter[func_name] = functions_called_counter.get(func_name, 0) + 1
                 # Discern between direct routine invocation from pointers or a jump
-                if uncond_match.group(1) in {'bsr','jsr'}:
+                if uncond_match.group(1) in {'bsr','jbsr','jsr'}:
                     functions_full_invoke.add(func_name)
         # Is loading symbol name into a register or mem location?
         elif match := (move_functionName_into_any_pattern.match(line) or lea_functionName_into_an_pattern.match(line)):
@@ -18546,10 +18616,10 @@ def process_non_used_and_single_use_functions(lines: list[str]) -> tuple[int, in
         # Is calling one of the declared functions?
         elif uncond_match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
             func_name = uncond_match.group(2)
-            # Skip jsr/jmp (aN)
+            # Skip jsr/jbsr/jmp (aN)
             if func_name.startswith('%a'):
                 continue
-            if uncond_match.group(1) in {'bsr','jsr'} and func_name in functions_called_only_once:
+            if uncond_match.group(1) in {'bsr','jbsr','jsr'} and func_name in functions_called_only_once:
                 # - Replace bsr/jsr routine_name by:
                 #     jmp routine_name
                 # - Add immediatelly after: 
@@ -18696,7 +18766,7 @@ def remove_simple_abi(lines: list[str]) -> list[str]:
         # Is calling one of the declared functions?
         if uncond_match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
             func_name = uncond_match.group(2)
-            # Consider case jsr/jmp (aN)
+            # Consider case jsr/jbsr/jmp (aN)
             if func_name.startswith('%a'):
                 aN = func_name
                 func_name = search_backwards_for_lea_or_move_functionName_into_aN(aN, lines, i-1, 0)
@@ -18794,7 +18864,7 @@ def remove_simple_abi(lines: list[str]) -> list[str]:
         # Is calling one of the collected functions?
         elif uncond_match := UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line):
             func_name = uncond_match.group(2)
-            # Consider case jsr/jmp (aN)
+            # Consider case jsr/jbsr/jmp (aN)
             if func_name.startswith('%a'):
                 aN = func_name
                 func_name = search_backwards_for_lea_or_move_functionName_into_aN(aN, modified_lines_no_abi, i, 0)
@@ -18924,10 +18994,10 @@ andi_canonical_mem_address_pattern = re.compile(
     r'^(\s*)(andi)\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 jmp_jsr_canonical_symbol_pattern = re.compile(
-    r'^(\s*)(jmp|jsr)(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(jmp|jsr|jbsr)(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 jmp_jsr_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(jmp|jsr)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
+    r'^(\s*)(jmp|jsr|jbsr)(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
 
 def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_filename: str) -> tuple[int, int, list[int], dict[int, tuple[str, str]]]:

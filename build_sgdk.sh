@@ -39,7 +39,7 @@ deps_check() {
       then
         echo "install texinfo"
       fi
-      exit
+      exit 1
     fi
   done
   if [ ! -d $M68K_GCC_TOOLCHAIN ]
@@ -47,14 +47,14 @@ deps_check() {
     echo ""
     echo "gcc toolchain not installed? build toolchain first."
     echo ""
-    exit
+    exit 1
   fi
   if [ ! -f ${M68K_GCC_TOOLCHAIN}/bin/m68k-elf-gcc ]
   then
     echo ""
     echo "gcc toolchain not installed? build toolchain first."
     echo ""
-    exit
+    exit 1
   fi
 }
 
@@ -90,7 +90,7 @@ build_sjasm() {
   if [ ! -f sjasm ]
   then
     echo "sjasm build failed?"
-    exit
+    exit 1
   fi
   cp sjasm ${GDK}/bin/sjasm
 }
@@ -140,11 +140,11 @@ PATH=${M68K_GCC_TOOLCHAIN}/bin:${GDK}/bin:$PATH
 build_sgdktools
 #apply_stackabi_sgdk
 
-#cd $GDK
-#make -f makelib.gen clean-release
-#make -f makelib.gen release
-#make -f makelib.gen clean-debug
-#make -f makelib.gen debug
+cd $GDK
+make -f makelib.gen clean-release
+make -f makelib.gen release
+make -f makelib.gen clean-debug
+make -f makelib.gen debug
 
 echo ""
 echo "----------------------------------------------------"
@@ -154,16 +154,6 @@ echo ""
 echo "Add m68k-elf-gcc bin and SGDK bin tools to PATH:"
 echo "export PATH=${M68K_GCC_TOOLCHAIN}/bin:${GDK}/bin:\$PATH"
 echo ""
-echo "Build manually SGDK libs libmd.a and libmd_debug.a with:"
-echo "cd \$GDK"
-echo "make -f makelib.gen clean-release"
-echo "make -f makelib.gen release"
-echo "make -f makelib.gen clean-debug"
-echo "make -f makelib.gen debug"
-echo ""
 echo "Build project with:"
-echo "Edit makefile.gen and add next line after the inclusion of common.mk:"
-echo "PLUGIN_PARAM := -fplugin=\$(GDK)/tools/optimizer_plugin.so -fplugin-arg-optimizer_plugin-disable=0 -fplugin-arg-optimizer_plugin-keep-files=0"
-echo "Add \$(PLUGIN_PARAM) to the target: \$(OUT_DIR)/rom.out: \$(OUT_DIR)/sega.o \$(OUT_DIR)/cmd_ \$(LIBMD)"
 echo "make -f ${GDK}/makefile.gen release -j1"
 echo ""

@@ -1400,6 +1400,14 @@ move.w  #0,-(sp)           move.w  xM,-(sp)
 ```
 
 ```asm
+Clearing consecutive memory from different symbols.
+clr.s   symbolName_1     ->    clr.s symbolName_1      ; See next pattern.
+clr.s   symbolName_2           clr.s symbolName_1 +/- 1/2/4
+Where symbolName_1 +/- 1/2/4 = symbolName_2. Use mem_addr_by_symbolName_dict to get their addresses.
+This modification allows the use of the next pattern.
+```
+
+```asm
 Clearing consecutive memory from same symbolName.
 If clearing symbolName and symbolName+1.
 clr.b   symbolName       ->    clr.w   symbolName      ; Saves 20 cycles.

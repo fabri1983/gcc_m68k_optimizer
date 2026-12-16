@@ -63,6 +63,9 @@ Tested on Blastem nightly build
 
 TODO
 ====
+Revisit all conditions that ask for unconditional jsr/bsr. Returning from a subroutine should not be a stopper
+of the current analysis if searching for free regs or related.
+
 Reg patterns that includes \-\+\* in case they need to evaluate the expression.
 If yes then use evaluate_instr_math_expression(str) which evaluates "value[.bwl] [+-* value[.bwl]]"
     Reg exps using \-\+\*:
@@ -138,6 +141,11 @@ Multiplication by a negative constant: see the comments in the optimize_mul_patt
 
 Multiline instructions
 ======================
+Consider this case for mulu/muls/divu/divs optimization patterns:
+	moveq    #5,%d3
+#APP
+	divu[.w] %d3,%d1
+
 When using CONDITIONAL_DBCC_FLOW_REGEX along with the control flow make sure dN is being tracked as used/modified/target.
 
 Alternative to patterns: Writing multiple values from random memory or regs to sequential memory.
