@@ -4559,21 +4559,26 @@ instr_set_ea_into_dN_for_ccr_pattern = re.compile(
     r',\s*(%d[0-7])\b'
 )
 
+# move[a].[wl] #symbolName[.wl][-+N][.bwl],aN
+move_symbol_with_disp_into_an_pattern = re.compile(
+    r'^\s*movea?\.[wl]?\s+#([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])'
+)
+# lea symbolName[.wl][-+N][.bwl],aN
+lea_symbol_with_disp_into_an_pattern = re.compile(
+    r'^\s*lea\s+([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7])'
+)
 # Every instruction that modifies dN and sets CCR flags N,Z,V,C for later BCC usage
 instr_single_op_modify_dN_for_ccr_pattern = re.compile(
     r'^(\s*)(neg|negx|not|ext|swap|tas)(\.[bwl])?(\s+)(%d[0-7])\s*(?:;.*)?$'
 )
-
 # Only use size: w|l
 copy_memory_by_consecutive_indirection_into_memory_aN_pattern = re.compile(
     r'^(\s*)move\.([wl])(\s+)(-?\d+)?\((%a[0-7])\),\s*\((%a[0-7])\)\s*(?:;.*)?$'
 )
-
 # clr.s  symbolName[.wl][+-N]
 clr_symbol_pattern = re.compile(
     r'^(\s*)clr\.([bwl])(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
 )
-
 # clr.b  -(sp)
 clr_b_stack_by_pushing_pattern = re.compile(
     r'^(\s*)clr\.b(\s+)-\(%sp\)'
@@ -7577,6 +7582,161 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                             ]
                             return (optimized_lines, 5)
 
+    # Writing multiple values from random memory or regs to random memory.
+    # move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
+    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+    # move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
+    # move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
+    # move.s  <ea_5>,symbolName+T           move.s  <ea_4>,S-P(aN)
+    #                                       move.s  <ea_5>,T-P(aN)
+    # Where the difference between P/Q/R/S/T is not 1/2/4. Next pattern considers that case.
+    # Where every difference is: abs(diff) <= 32767
+    # Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+    # Needs a free aN address register only if we couldn't find the load of symbol into aN.
+    # Ensure aN is not used in the <ea>.
+    matchA = move_ea_into_symbol_pattern.match(line_A)
+    if matchA:
+        s_A = matchA.group(2)
+        matchB = move_ea_into_symbol_pattern.match(line_B)
+        if matchB:
+            s_B = matchB.group(2)
+            matchC = move_ea_into_symbol_pattern.match(line_C)
+            if matchC:
+                s_C = matchC.group(2)
+                matchD = move_ea_into_symbol_pattern.match(line_D)
+                if matchD:
+                    s_D = matchD.group(2)
+                    matchE = move_ea_into_symbol_pattern.match(line_E)
+                    if matchE:
+                        s_E = matchE.group(2)
+                        symbolName_1 = ''.join(matchA.group(i) for i in range(10, 12) if matchA.group(i))
+                        symbolName_2 = ''.join(matchB.group(i) for i in range(10, 12) if matchB.group(i))
+                        symbolName_3 = ''.join(matchC.group(i) for i in range(10, 12) if matchC.group(i))
+                        symbolName_4 = ''.join(matchD.group(i) for i in range(10, 12) if matchD.group(i))
+                        symbolName_4 = ''.join(matchE.group(i) for i in range(10, 12) if matchE.group(i))
+                        op_1_str = '' if not matchA.group(12) else matchA.group(12)
+                        op_2_str = '' if not matchB.group(12) else matchB.group(12)
+                        op_3_str = '' if not matchC.group(12) else matchC.group(12)
+                        op_4_str = '' if not matchD.group(12) else matchD.group(12)
+                        op_5_str = '' if not matchE.group(12) else matchE.group(12)
+                        symbolName_1_op = 0 if not op_1_str else int(op_1_str)
+                        symbolName_2_op = 0 if not op_2_str else int(op_2_str)
+                        symbolName_3_op = 0 if not op_3_str else int(op_3_str)
+                        symbolName_4_op = 0 if not op_4_str else int(op_4_str)
+                        symbolName_5_op = 0 if not op_5_str else int(op_5_str)
+
+                        if symbolName_1 == symbolName_2 and symbolName_2 == symbolName_3 and symbolName_3 == symbolName_4 and symbolName_4 == symbolName_5:
+                            incremental_consecutive = False
+                            decremental_consecutive = False
+                            _SIZE = {'w': 2, 'l': 4}
+                            s_A_size = _SIZE.get(s_A, 1)
+                            s_B_size = _SIZE.get(s_B, 1)
+                            s_C_size = _SIZE.get(s_C, 1)
+                            s_D_size = _SIZE.get(s_D, 1)
+                            s_E_size = _SIZE.get(s_E, 1)
+
+                            if (symbolName_1_op + s_A_size == symbolName_2_op) or (symbolName_2_op + s_B_size == symbolName_3_op) or (symbolName_3_op + s_C_size == symbolName_4_op) or (symbolName_4_op + s_D_size == symbolName_5_op):
+                                incremental_consecutive = True
+                            elif (symbolName_1_op - s_B_size == symbolName_2_op) or (symbolName_2_op - s_C_size == symbolName_3_op) or (symbolName_3_op - s_D_size == symbolName_4_op) or (symbolName_4_op - s_E_size == symbolName_5_op):
+                                decremental_consecutive = True
+
+                            # Symbols displacements and instructions sizes must not be consecutive
+                            if not incremental_consecutive and not decremental_consecutive:
+
+                                ea_A = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+                                ea_B = next((matchB.group(i) for i in range(4, 10) if matchB.group(i)), None)
+                                ea_C = next((matchC.group(i) for i in range(4, 10) if matchC.group(i)), None)
+                                ea_D = next((matchD.group(i) for i in range(4, 10) if matchD.group(i)), None)
+                                ea_E = next((matchE.group(i) for i in range(4, 10) if matchE.group(i)), None)
+                                eas = (ea_A, ea_B, ea_C, ea_D, ea_E)
+
+                                aN = None
+                                found_companion_lea_move_instr = False
+                                companion_disp = 0
+
+                                lines_limit_backwards = 16
+
+                                # search backwards for a move/lea symbolName[+-N],aN
+                                start_idx = len(modified_lines)-1
+                                end_idx = max(start_idx - lines_limit_backwards, 0)
+                                for i in range(start_idx, end_idx - 1, -1):  # backwards
+                                    line = modified_lines[i]
+
+                                    # Check no branching neither an exit function is used by any of the remaining lines
+                                    if (
+                                        CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line) or 
+                                        UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line) or FUNCTION_EXIT_REGEX.match(line) or
+                                        FUNCTION_DECLARATION_REGEX.match(line) or FUNCTION_SIZE_CALCULATION_REGEX.match(line)
+                                    ):
+                                        break
+
+                                    if match := (move_symbol_with_disp_into_an_pattern.match(line) or lea_symbol_with_disp_into_an_pattern.match(line)):
+                                        this_symbolName = match.group(1)
+                                        # Ensure same symbols and aN is not in the source eas
+                                        if symbolName_1 == this_symbolName and match.group(5) not in eas:
+                                            found_companion_lea_move_instr = True
+                                            companion_disp = 0 if not match.group(3) else int(match.group(3))
+                                            aN = match.group(5)
+                                            break
+
+                                is_any_aN_free_after_use = False
+
+                                if not found_companion_lea_move_instr:
+                                    free_addr_regs = find_free_after_use_ADDRESS_regs([], i_line, lines, modified_lines, 5)
+                                    is_any_aN_free_after_use = True
+                                    if free_addr_regs[0] is None:
+                                        is_any_aN_free_after_use = False
+                                        free_addr_regs = find_unused_ADDRESS_regs([], i_line, lines, modified_lines, 5)
+                                        if free_addr_regs[0] is None:
+                                            free_addr_regs = []
+                                    if len(free_addr_regs) > 0:
+                                        # Pick an address register not present in either ea
+                                        aN = next((r for r in free_addr_regs if all(r not in s for s in eas)), None)
+
+                                if aN is not None:
+                                    optimized_lines = []
+                                    starting_disp = symbolName_1_op
+                                    # We found a move/lea symbolName[+-N],aN
+                                    if found_companion_lea_move_instr:
+                                        # Calculate the relative displacement against what we found
+                                        starting_disp = companion_disp
+                                    # We couldn't find it, so we need to load symbolName+P into a free aN
+                                    else:
+                                        optimized_lines.append(f'{matchA.group(1)}lea{matchA.group(3)}{symbolName_1}{op_1_str},{aN}')
+
+                                    rel_disp_1 = symbolName_1_op - starting_disp
+                                    rel_disp_1_str = '' if rel_disp_1 == 0 else str(rel_disp_1)
+                                    optimized_lines.append(f'{matchA.group(1)}move.{s_A}{matchA.group(3)}{ea_A},{rel_disp_1_str}({aN})')
+
+                                    rel_disp_2 = symbolName_2_op - starting_disp
+                                    rel_disp_2_str = '' if rel_disp_2 == 0 else str(rel_disp_2)
+                                    optimized_lines.append(f'{matchA.group(1)}move.{s_B}{matchA.group(3)}{ea_B},{rel_disp_2_str}({aN})')
+
+                                    rel_disp_3 = symbolName_3_op - starting_disp
+                                    rel_disp_3_str = '' if rel_disp_3 == 0 else str(rel_disp_3)
+                                    optimized_lines.append(f'{matchA.group(1)}move.{s_C}{matchA.group(3)}{ea_C},{rel_disp_3_str}({aN})')
+
+                                    rel_disp_4 = symbolName_4_op - starting_disp
+                                    rel_disp_4_str = '' if rel_disp_4 == 0 else str(rel_disp_4)
+                                    optimized_lines.append(f'{matchA.group(1)}move.{s_D}{matchA.group(3)}{ea_D},{rel_disp_4_str}({aN})')
+
+                                    rel_disp_5 = symbolName_5_op - starting_disp
+                                    rel_disp_5_str = '' if rel_disp_5 == 0 else str(rel_disp_5)
+                                    optimized_lines.append(f'{matchA.group(1)}move.{s_E}{matchA.group(3)}{ea_E},{rel_disp_5_str}({aN})')
+
+                                    # Print for debug
+                                    #if found_companion_lea_move_instr:
+                                    #    disp_str = '' if companion_disp == 0 else str(companion_disp)
+                                    #    if companion_disp > 0:
+                                    #        disp_str = '+' + disp_str
+                                    #    print(f'[{i_line}] lea {symbolName_1}{disp_str},{aN}')
+                                    #print_diff([line_A,line_B,line_C,line_D,line_E], i_line, optimized_lines)
+
+                                    if is_any_aN_free_after_use or found_companion_lea_move_instr:
+                                        return (optimized_lines, 5)
+                                    elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([aN], i_line, lines, modified_lines):
+                                        return (optimized_lines, 5)
+
     # Writing multiple values from random memory or regs to sequential memory.
     # Where symbolName+P = symbolName+Q +/- 1/2/4
     # Where symbolName+Q = symbolName+R +/- 1/2/4
@@ -9784,6 +9944,148 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([aN], i_line, lines, modified_lines):
                                 return (optimized_lines, 4)
 
+    # Writing multiple values from random memory or regs to random memory.
+    # move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
+    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+    # move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
+    # move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
+    #                                       move.s  <ea_4>,S-P(aN)
+    # Where the difference between P/Q/R/S is not 1/2/4. Previous pattern considers that case.
+    # Where every difference is: abs(diff) <= 32767
+    # Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+    # Needs a free aN address register only if we couldn't find the load of symbol into aN.
+    # Ensure aN is not used in the <ea>.
+    matchA = move_ea_into_symbol_pattern.match(line_A)
+    if matchA:
+        s_A = matchA.group(2)
+        matchB = move_ea_into_symbol_pattern.match(line_B)
+        if matchB:
+            s_B = matchB.group(2)
+            matchC = move_ea_into_symbol_pattern.match(line_C)
+            if matchC:
+                s_C = matchC.group(2)
+                matchD = move_ea_into_symbol_pattern.match(line_D)
+                if matchD:
+                    s_D = matchD.group(2)
+                    symbolName_1 = ''.join(matchA.group(i) for i in range(10, 12) if matchA.group(i))
+                    symbolName_2 = ''.join(matchB.group(i) for i in range(10, 12) if matchB.group(i))
+                    symbolName_3 = ''.join(matchC.group(i) for i in range(10, 12) if matchC.group(i))
+                    symbolName_4 = ''.join(matchD.group(i) for i in range(10, 12) if matchD.group(i))
+                    op_1_str = '' if not matchA.group(12) else matchA.group(12)
+                    op_2_str = '' if not matchB.group(12) else matchB.group(12)
+                    op_3_str = '' if not matchC.group(12) else matchC.group(12)
+                    op_4_str = '' if not matchD.group(12) else matchD.group(12)
+                    symbolName_1_op = 0 if not op_1_str else int(op_1_str)
+                    symbolName_2_op = 0 if not op_2_str else int(op_2_str)
+                    symbolName_3_op = 0 if not op_3_str else int(op_3_str)
+                    symbolName_4_op = 0 if not op_4_str else int(op_4_str)
+
+                    if symbolName_1 == symbolName_2 and symbolName_2 == symbolName_3 and symbolName_3 == symbolName_4:
+                        incremental_consecutive = False
+                        decremental_consecutive = False
+                        _SIZE = {'w': 2, 'l': 4}
+                        s_A_size = _SIZE.get(s_A, 1)
+                        s_B_size = _SIZE.get(s_B, 1)
+                        s_C_size = _SIZE.get(s_C, 1)
+                        s_D_size = _SIZE.get(s_D, 1)
+
+                        if (symbolName_1_op + s_A_size == symbolName_2_op) or (symbolName_2_op + s_B_size == symbolName_3_op) or (symbolName_3_op + s_C_size == symbolName_4_op):
+                            incremental_consecutive = True
+                        elif (symbolName_1_op - s_B_size == symbolName_2_op) or (symbolName_2_op - s_C_size == symbolName_3_op) or (symbolName_3_op - s_D_size == symbolName_4_op):
+                            decremental_consecutive = True
+
+                        # Symbols displacements and instructions sizes must not be consecutive
+                        if not incremental_consecutive and not decremental_consecutive:
+
+                            ea_A = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+                            ea_B = next((matchB.group(i) for i in range(4, 10) if matchB.group(i)), None)
+                            ea_C = next((matchC.group(i) for i in range(4, 10) if matchC.group(i)), None)
+                            ea_D = next((matchD.group(i) for i in range(4, 10) if matchD.group(i)), None)
+                            eas = (ea_A, ea_B, ea_C, ea_D)
+
+                            aN = None
+                            found_companion_lea_move_instr = False
+                            companion_disp = 0
+
+                            lines_limit_backwards = 16
+
+                            # search backwards for a move/lea symbolName[+-N],aN
+                            start_idx = len(modified_lines)-1
+                            end_idx = max(start_idx - lines_limit_backwards, 0)
+                            for i in range(start_idx, end_idx - 1, -1):  # backwards
+                                line = modified_lines[i]
+
+                                # Check no branching neither an exit function is used by any of the remaining lines
+                                if (
+                                    CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line) or 
+                                    UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line) or FUNCTION_EXIT_REGEX.match(line) or
+                                    FUNCTION_DECLARATION_REGEX.match(line) or FUNCTION_SIZE_CALCULATION_REGEX.match(line)
+                                ):
+                                    break
+
+                                if match := (move_symbol_with_disp_into_an_pattern.match(line) or lea_symbol_with_disp_into_an_pattern.match(line)):
+                                    this_symbolName = match.group(1)
+                                    # Ensure same symbols and aN is not in the source eas
+                                    if symbolName_1 == this_symbolName and match.group(5) not in eas:
+                                        found_companion_lea_move_instr = True
+                                        companion_disp = 0 if not match.group(3) else int(match.group(3))
+                                        aN = match.group(5)
+                                        break
+
+                            is_any_aN_free_after_use = False
+
+                            if not found_companion_lea_move_instr:
+                                free_addr_regs = find_free_after_use_ADDRESS_regs([], i_line, lines, modified_lines, 4)
+                                is_any_aN_free_after_use = True
+                                if free_addr_regs[0] is None:
+                                    is_any_aN_free_after_use = False
+                                    free_addr_regs = find_unused_ADDRESS_regs([], i_line, lines, modified_lines, 4)
+                                    if free_addr_regs[0] is None:
+                                        free_addr_regs = []
+                                if len(free_addr_regs) > 0:
+                                    # Pick an address register not present in either ea
+                                    aN = next((r for r in free_addr_regs if all(r not in s for s in eas)), None)
+
+                            if aN is not None:
+                                optimized_lines = []
+                                starting_disp = symbolName_1_op
+                                # We found a move/lea symbolName[+-N],aN
+                                if found_companion_lea_move_instr:
+                                    # Calculate the relative displacement against what we found
+                                    starting_disp = companion_disp
+                                # We couldn't find it, so we need to load symbolName+P into a free aN
+                                else:
+                                    optimized_lines.append(f'{matchA.group(1)}lea{matchA.group(3)}{symbolName_1}{op_1_str},{aN}')
+
+                                rel_disp_1 = symbolName_1_op - starting_disp
+                                rel_disp_1_str = '' if rel_disp_1 == 0 else str(rel_disp_1)
+                                optimized_lines.append(f'{matchA.group(1)}move.{s_A}{matchA.group(3)}{ea_A},{rel_disp_1_str}({aN})')
+
+                                rel_disp_2 = symbolName_2_op - starting_disp
+                                rel_disp_2_str = '' if rel_disp_2 == 0 else str(rel_disp_2)
+                                optimized_lines.append(f'{matchA.group(1)}move.{s_B}{matchA.group(3)}{ea_B},{rel_disp_2_str}({aN})')
+
+                                rel_disp_3 = symbolName_3_op - starting_disp
+                                rel_disp_3_str = '' if rel_disp_3 == 0 else str(rel_disp_3)
+                                optimized_lines.append(f'{matchA.group(1)}move.{s_C}{matchA.group(3)}{ea_C},{rel_disp_3_str}({aN})')
+
+                                rel_disp_4 = symbolName_4_op - starting_disp
+                                rel_disp_4_str = '' if rel_disp_4 == 0 else str(rel_disp_4)
+                                optimized_lines.append(f'{matchA.group(1)}move.{s_D}{matchA.group(3)}{ea_D},{rel_disp_4_str}({aN})')
+
+                                # Print for debug
+                                #if found_companion_lea_move_instr:
+                                #    disp_str = '' if companion_disp == 0 else str(companion_disp)
+                                #    if companion_disp > 0:
+                                #        disp_str = '+' + disp_str
+                                #    print(f'[{i_line}] lea {symbolName_1}{disp_str},{aN}')
+                                #print_diff([line_A,line_B,line_C,line_D], i_line, optimized_lines)
+
+                                if is_any_aN_free_after_use or found_companion_lea_move_instr:
+                                    return (optimized_lines, 4)
+                                elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([aN], i_line, lines, modified_lines):
+                                    return (optimized_lines, 4)
+
     # Writing multiple values from random memory or regs to sequential memory.
     # Where symbolName+P = symbolName+Q +/- 1/2/4
     # Where symbolName+Q = symbolName+R +/- 1/2/4
@@ -10547,7 +10849,11 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                                 # Accomodate last operation offset
                                 last_op_offset = symbolName_4_op + 2 if sD == 'l' else symbolName_4_op
-                                last_op_offset_str = '' if last_op_offset == 0 else str(last_op_offset)
+                                last_op_offset_str = ''
+                                if last_op_offset > 0:
+                                    last_op_offset_str = '+' + str(last_op_offset)
+                                elif last_op_offset < 0:
+                                    last_op_offset_str = '-' + str(abs(last_op_offset))
 
                                 if target_symbol and (size_strs.count('b') == 0 or not in_a_SGDK_sound_or_joy_related_routine(modified_lines)):
                                     # Search for regs holding 0
@@ -10736,7 +11042,11 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
                             # Accomodate last operation offset
                             last_op_offset = symbolName_4_op + 2 if sD == 'l' else symbolName_4_op
-                            last_op_offset_str = '' if last_op_offset == 0 else str(last_op_offset)
+                            last_op_offset_str = ''
+                            if last_op_offset > 0:
+                                last_op_offset_str = '+' + str(last_op_offset)
+                            elif last_op_offset < 0:
+                                last_op_offset_str = '-' + str(abs(last_op_offset))
 
                             if target_symbol:
                                 # Search for regs holding 0
@@ -10821,7 +11131,6 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                                             f'{matchA.group(1)}move.w{matchA.group(3)}{xN},{symbolName_4}{last_op_offset_str}'
                                         ]
                                         return (optimized_lines, 4)
-
 
     return (None, 0)
 
@@ -12274,7 +12583,11 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
 
                             # Accomodate last operation offset
                             last_op_offset = symbolName_3_op + 2 if sC == 'l' else symbolName_3_op
-                            last_op_offset_str = '' if last_op_offset == 0 else str(last_op_offset)
+                            last_op_offset_str = ''
+                            if last_op_offset > 0:
+                                last_op_offset_str = '+' + str(last_op_offset)
+                            elif last_op_offset < 0:
+                                last_op_offset_str = '-' + str(abs(last_op_offset))
 
                             if target_symbol:
                                 # Search for regs holding 0
@@ -12411,7 +12724,11 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
 
                         # Accomodate last operation offset
                         last_op_offset = symbolName_3_op + 2 if sC == 'l' else symbolName_3_op
-                        last_op_offset_str = '' if last_op_offset == 0 else str(last_op_offset)
+                        last_op_offset_str = ''
+                        if last_op_offset > 0:
+                            last_op_offset_str = '+' + str(last_op_offset)
+                        elif last_op_offset < 0:
+                            last_op_offset_str = '-' + str(abs(last_op_offset))
 
                         if target_symbol:
                             # Search for regs holding 0
@@ -14325,9 +14642,9 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
                         if new_disp > 0:
                             new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}+{new_disp}'
                         elif new_disp < 0:
-                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}{new_disp}'
+                            new_line_B = f'{matchA.group(1)}clr.{sB}{matchA.group(3)}{symbolName_1}-{abs(new_disp)}'
                         line_B = new_line_B
-                        modified_lines[-1] = line_B
+                        modified_lines[-1] = new_line_B
                         # Continue with next pattern
 
     # Clearing consecutive memory from same symbolName.

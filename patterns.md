@@ -2573,6 +2573,20 @@ Needs a free address register aN.
 ```
 
 ```asm
+Writing multiple values from random memory or regs to random memory.
+move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
+move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
+move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
+                                      move.s  <ea_4>,S-P(aN)
+Where the difference between P/Q/R/S is not 1/2/4. Next pattern considers that case.
+Where every difference is: abs(diff) <= 32767
+Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+Needs a free aN address register only if we couldn't find the load of symbol into aN.
+Ensure aN is not used in the <ea>.
+```
+
+```asm
 Writing multiple values from random memory or regs to sequential memory.
 Where symbolName+P = symbolName+Q +/- 1/2/4
 Where symbolName+Q = symbolName+R +/- 1/2/4
@@ -2848,6 +2862,21 @@ ext.l   Dn
 move.w  (Am)[+],Dm
 ext.l   Dm
 Note: Ensure Am is not used afterwards unless is overwritten/cleared before any usage.
+```
+
+```asm
+Writing multiple values from random memory or regs to random memory.
+move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
+move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
+move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
+move.s  <ea_5>,symbolName+T           move.s  <ea_4>,S-P(aN)
+                                      move.s  <ea_5>,T-P(aN)
+Where the difference between P/Q/R/S/T is not 1/2/4. Next pattern considers that case.
+Where every difference is: abs(diff) <= 32767
+Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+Needs a free aN address register only if we couldn't find the load of symbol into aN.
+Ensure aN is not used in the <ea>.
 ```
 
 ```asm
