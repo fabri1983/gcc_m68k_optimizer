@@ -4419,6 +4419,41 @@ def take_N_free_regs_from(free_data_regs: list[str], free_addr_regs: list[str], 
 
     return picked
 
+def search_backwards_for_loading_symbolName (from_idx: int, modified_lines: list[str], symbolName: str, eas: tuple[str]) -> tuple[str | None, bool, int]:
+    """
+    Search backwards in modified_lines[] starting at from_idx for a instruction loading symbolName.
+    """
+    aN = None
+    found_companion_lea_move_instr = False
+    companion_disp = 0
+
+    lines_limit_backwards = 16
+
+    # search backwards for a move/lea symbolName[+-N],aN
+    start_idx = len(modified_lines)-1
+    end_idx = max(start_idx - lines_limit_backwards, 0)
+    for i in range(start_idx, end_idx - 1, -1):  # backwards
+        line = modified_lines[i]
+
+        # Check no branching neither an exit function is used by any of the remaining lines
+        if (
+            CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line) or 
+            UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line) or FUNCTION_EXIT_REGEX.match(line) or
+            FUNCTION_DECLARATION_REGEX.match(line) or FUNCTION_SIZE_CALCULATION_REGEX.match(line)
+        ):
+            break
+
+        if match := (move_symbol_with_disp_into_an_pattern.match(line) or lea_symbol_with_disp_into_an_pattern.match(line)):
+            this_symbolName = match.group(1)
+            # Ensure is the same symbol, and aN is not in the source eas
+            if symbolName == this_symbolName and match.group(5) not in eas:
+                found_companion_lea_move_instr = True
+                companion_disp = 0 if not match.group(3) else int(match.group(3))
+                aN = match.group(5)
+                break
+
+    return (aN, found_companion_lea_move_instr, companion_disp)
+
 IS_ASL_INSTRUCTION_REGEX = re.compile(r'^\s*asl\.[bwl]\s+[^,]+,\s*%d[0-7]')
 
 IS_ASR_INSTRUCTION_REGEX = re.compile(r'^\s*asr\.[bwl]\s+[^,]+,\s*%d[0-7]')
@@ -6291,6 +6326,147 @@ def optimizeMultiLines_6 (i_line: int, lines: list[str], modified_lines: list[st
                                                     ]
                                                 return (optimized_lines, 6)
 
+    # Writing multiple values from random memory or regs to random memory.
+    # move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
+    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- use P disp relative to the lea we found (if any)
+    # move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
+    # move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
+    # move.s  <ea_5>,symbolName+T           move.s  <ea_4>,S-P(aN)
+    # move.s  <ea_6>,symbolName+U           move.s  <ea_5>,T-P(aN)
+    #                                       move.s  <ea_6>,U-P(aN)
+    # Where the difference between P/Q/R/S/T/U is not 1/2/4. Next pattern considers that case.
+    # Where every difference is: abs(diff) <= 32767
+    # Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+    # Needs a free aN address register only if we couldn't find the load of symbol into aN.
+    # Ensure aN is not used in the <ea>.
+    matchA = move_ea_into_symbol_pattern.match(line_A)
+    if matchA:
+        s_A = matchA.group(2)
+        matchB = move_ea_into_symbol_pattern.match(line_B)
+        if matchB:
+            s_B = matchB.group(2)
+            matchC = move_ea_into_symbol_pattern.match(line_C)
+            if matchC:
+                s_C = matchC.group(2)
+                matchD = move_ea_into_symbol_pattern.match(line_D)
+                if matchD:
+                    s_D = matchD.group(2)
+                    matchE = move_ea_into_symbol_pattern.match(line_E)
+                    if matchE:
+                        s_E = matchE.group(2)
+                        matchF = move_ea_into_symbol_pattern.match(line_F)
+                        if matchF:
+                            s_F = matchE.group(2)
+                            symbolName_1 = ''.join(matchA.group(i) for i in range(10, 12) if matchA.group(i))
+                            symbolName_2 = ''.join(matchB.group(i) for i in range(10, 12) if matchB.group(i))
+                            symbolName_3 = ''.join(matchC.group(i) for i in range(10, 12) if matchC.group(i))
+                            symbolName_4 = ''.join(matchD.group(i) for i in range(10, 12) if matchD.group(i))
+                            symbolName_5 = ''.join(matchE.group(i) for i in range(10, 12) if matchE.group(i))
+                            symbolName_6 = ''.join(matchF.group(i) for i in range(10, 12) if matchF.group(i))
+                            op_1_str = '' if not matchA.group(12) else matchA.group(12)
+                            op_2_str = '' if not matchB.group(12) else matchB.group(12)
+                            op_3_str = '' if not matchC.group(12) else matchC.group(12)
+                            op_4_str = '' if not matchD.group(12) else matchD.group(12)
+                            op_5_str = '' if not matchE.group(12) else matchE.group(12)
+                            op_6_str = '' if not matchF.group(12) else matchF.group(12)
+                            symbolName_1_op = 0 if not op_1_str else int(op_1_str)
+                            symbolName_2_op = 0 if not op_2_str else int(op_2_str)
+                            symbolName_3_op = 0 if not op_3_str else int(op_3_str)
+                            symbolName_4_op = 0 if not op_4_str else int(op_4_str)
+                            symbolName_5_op = 0 if not op_5_str else int(op_5_str)
+                            symbolName_6_op = 0 if not op_6_str else int(op_6_str)
+
+                            if symbolName_1 == symbolName_2 and symbolName_2 == symbolName_3 and symbolName_3 == symbolName_4 and symbolName_4 == symbolName_5 and symbolName_5 == symbolName_5:
+                                incremental_consecutive = False
+                                decremental_consecutive = False
+                                _SIZE = {'w': 2, 'l': 4}
+                                s_A_size = _SIZE.get(s_A, 1)
+                                s_B_size = _SIZE.get(s_B, 1)
+                                s_C_size = _SIZE.get(s_C, 1)
+                                s_D_size = _SIZE.get(s_D, 1)
+                                s_E_size = _SIZE.get(s_E, 1)
+                                s_F_size = _SIZE.get(s_F, 1)
+
+                                if (symbolName_1_op + s_A_size == symbolName_2_op) or (symbolName_2_op + s_B_size == symbolName_3_op) or (symbolName_3_op + s_C_size == symbolName_4_op) or (symbolName_4_op + s_D_size == symbolName_5_op) or (symbolName_5_op + s_E_size == symbolName_6_op):
+                                    incremental_consecutive = True
+                                elif (symbolName_1_op - s_B_size == symbolName_2_op) or (symbolName_2_op - s_C_size == symbolName_3_op) or (symbolName_3_op - s_D_size == symbolName_4_op) or (symbolName_4_op - s_E_size == symbolName_5_op) or (symbolName_5_op - s_F_size == symbolName_6_op):
+                                    decremental_consecutive = True
+
+                                # Symbols displacements and instructions sizes must not be consecutive
+                                if not incremental_consecutive and not decremental_consecutive:
+
+                                    ea_A = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+                                    ea_B = next((matchB.group(i) for i in range(4, 10) if matchB.group(i)), None)
+                                    ea_C = next((matchC.group(i) for i in range(4, 10) if matchC.group(i)), None)
+                                    ea_D = next((matchD.group(i) for i in range(4, 10) if matchD.group(i)), None)
+                                    ea_E = next((matchE.group(i) for i in range(4, 10) if matchE.group(i)), None)
+                                    eas = (ea_A, ea_B, ea_C, ea_D, ea_E, ea_F)
+
+                                    search_result = search_backwards_for_loading_symbolName(len(modified_lines)-6, modified_lines, symbolName_1, eas)
+                                    aN, found_companion_lea_move_instr, companion_disp = search_result
+
+                                    is_any_aN_free_after_use = False
+
+                                    if not found_companion_lea_move_instr:
+                                        free_addr_regs = find_free_after_use_ADDRESS_regs([], i_line, lines, modified_lines, 6)
+                                        is_any_aN_free_after_use = True
+                                        if free_addr_regs[0] is None:
+                                            is_any_aN_free_after_use = False
+                                            free_addr_regs = find_unused_ADDRESS_regs([], i_line, lines, modified_lines, 6)
+                                            if free_addr_regs[0] is None:
+                                                free_addr_regs = []
+                                        if len(free_addr_regs) > 0:
+                                            # Pick an address register not present in either ea
+                                            aN = next((r for r in free_addr_regs if all(r not in s for s in eas)), None)
+
+                                    if aN is not None:
+                                        optimized_lines = []
+                                        starting_disp = symbolName_1_op
+                                        # We found a move/lea symbolName[+-N],aN
+                                        if found_companion_lea_move_instr:
+                                            # Calculate the relative displacement against what we found
+                                            starting_disp = companion_disp
+                                        # We couldn't find it, so we need to load symbolName+P into a free aN
+                                        else:
+                                            optimized_lines.append(f'{matchA.group(1)}lea{matchA.group(3)}{symbolName_1}{op_1_str},{aN}')
+
+                                        rel_disp_1 = symbolName_1_op - starting_disp
+                                        rel_disp_1_str = '' if rel_disp_1 == 0 else str(rel_disp_1)
+                                        optimized_lines.append(f'{matchA.group(1)}move.{s_A}{matchA.group(3)}{ea_A},{rel_disp_1_str}({aN})')
+
+                                        rel_disp_2 = symbolName_2_op - starting_disp
+                                        rel_disp_2_str = '' if rel_disp_2 == 0 else str(rel_disp_2)
+                                        optimized_lines.append(f'{matchA.group(1)}move.{s_B}{matchA.group(3)}{ea_B},{rel_disp_2_str}({aN})')
+
+                                        rel_disp_3 = symbolName_3_op - starting_disp
+                                        rel_disp_3_str = '' if rel_disp_3 == 0 else str(rel_disp_3)
+                                        optimized_lines.append(f'{matchA.group(1)}move.{s_C}{matchA.group(3)}{ea_C},{rel_disp_3_str}({aN})')
+
+                                        rel_disp_4 = symbolName_4_op - starting_disp
+                                        rel_disp_4_str = '' if rel_disp_4 == 0 else str(rel_disp_4)
+                                        optimized_lines.append(f'{matchA.group(1)}move.{s_D}{matchA.group(3)}{ea_D},{rel_disp_4_str}({aN})')
+
+                                        rel_disp_5 = symbolName_5_op - starting_disp
+                                        rel_disp_5_str = '' if rel_disp_5 == 0 else str(rel_disp_5)
+                                        optimized_lines.append(f'{matchA.group(1)}move.{s_E}{matchA.group(3)}{ea_E},{rel_disp_5_str}({aN})')
+
+                                        rel_disp_6 = symbolName_6_op - starting_disp
+                                        rel_disp_6_str = '' if rel_disp_6 == 0 else str(rel_disp_6)
+                                        optimized_lines.append(f'{matchA.group(1)}move.{s_F}{matchA.group(3)}{ea_F},{rel_disp_6_str}({aN})')
+
+                                        # Print for debug
+                                        #if found_companion_lea_move_instr:
+                                        #    disp_str = '' if companion_disp == 0 else str(companion_disp)
+                                        #    if companion_disp > 0:
+                                        #        disp_str = '+' + disp_str
+                                        #    print(f'[{i_line}] lea {symbolName_1}{disp_str},{aN}')
+                                        #print_diff([line_A,line_B,line_C,line_D,line_E,line_F], i_line, optimized_lines)
+
+                                        if is_any_aN_free_after_use or found_companion_lea_move_instr:
+                                            return (optimized_lines, 6)
+                                        elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([aN], i_line, lines, modified_lines):
+                                            return (optimized_lines, 6)
+
     # Writing multiple values from random memory or regs to sequential memory.
     # Where symbolName+P = symbolName+Q +/- 1/2/4
     # Where symbolName+Q = symbolName+R +/- 1/2/4
@@ -7584,7 +7760,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
 
     # Writing multiple values from random memory or regs to random memory.
     # move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
-    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- use P disp relative to the lea we found (if any)
     # move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
     # move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
     # move.s  <ea_5>,symbolName+T           move.s  <ea_4>,S-P(aN)
@@ -7613,7 +7789,7 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                         symbolName_2 = ''.join(matchB.group(i) for i in range(10, 12) if matchB.group(i))
                         symbolName_3 = ''.join(matchC.group(i) for i in range(10, 12) if matchC.group(i))
                         symbolName_4 = ''.join(matchD.group(i) for i in range(10, 12) if matchD.group(i))
-                        symbolName_4 = ''.join(matchE.group(i) for i in range(10, 12) if matchE.group(i))
+                        symbolName_5 = ''.join(matchE.group(i) for i in range(10, 12) if matchE.group(i))
                         op_1_str = '' if not matchA.group(12) else matchA.group(12)
                         op_2_str = '' if not matchB.group(12) else matchB.group(12)
                         op_3_str = '' if not matchC.group(12) else matchC.group(12)
@@ -7650,34 +7826,8 @@ def optimizeMultiLines_5 (i_line: int, lines: list[str], modified_lines: list[st
                                 ea_E = next((matchE.group(i) for i in range(4, 10) if matchE.group(i)), None)
                                 eas = (ea_A, ea_B, ea_C, ea_D, ea_E)
 
-                                aN = None
-                                found_companion_lea_move_instr = False
-                                companion_disp = 0
-
-                                lines_limit_backwards = 16
-
-                                # search backwards for a move/lea symbolName[+-N],aN
-                                start_idx = len(modified_lines)-1
-                                end_idx = max(start_idx - lines_limit_backwards, 0)
-                                for i in range(start_idx, end_idx - 1, -1):  # backwards
-                                    line = modified_lines[i]
-
-                                    # Check no branching neither an exit function is used by any of the remaining lines
-                                    if (
-                                        CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line) or 
-                                        UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line) or FUNCTION_EXIT_REGEX.match(line) or
-                                        FUNCTION_DECLARATION_REGEX.match(line) or FUNCTION_SIZE_CALCULATION_REGEX.match(line)
-                                    ):
-                                        break
-
-                                    if match := (move_symbol_with_disp_into_an_pattern.match(line) or lea_symbol_with_disp_into_an_pattern.match(line)):
-                                        this_symbolName = match.group(1)
-                                        # Ensure same symbols and aN is not in the source eas
-                                        if symbolName_1 == this_symbolName and match.group(5) not in eas:
-                                            found_companion_lea_move_instr = True
-                                            companion_disp = 0 if not match.group(3) else int(match.group(3))
-                                            aN = match.group(5)
-                                            break
+                                search_result = search_backwards_for_loading_symbolName(len(modified_lines)-5, modified_lines, symbolName_1, eas)
+                                aN, found_companion_lea_move_instr, companion_disp = search_result
 
                                 is_any_aN_free_after_use = False
 
@@ -9946,7 +10096,7 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
 
     # Writing multiple values from random memory or regs to random memory.
     # move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
-    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+    # move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- use P disp relative to the lea we found (if any)
     # move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
     # move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
     #                                       move.s  <ea_4>,S-P(aN)
@@ -10003,34 +10153,8 @@ def optimizeMultiLines_4 (i_line: int, lines: list[str], modified_lines: list[st
                             ea_D = next((matchD.group(i) for i in range(4, 10) if matchD.group(i)), None)
                             eas = (ea_A, ea_B, ea_C, ea_D)
 
-                            aN = None
-                            found_companion_lea_move_instr = False
-                            companion_disp = 0
-
-                            lines_limit_backwards = 16
-
-                            # search backwards for a move/lea symbolName[+-N],aN
-                            start_idx = len(modified_lines)-1
-                            end_idx = max(start_idx - lines_limit_backwards, 0)
-                            for i in range(start_idx, end_idx - 1, -1):  # backwards
-                                line = modified_lines[i]
-
-                                # Check no branching neither an exit function is used by any of the remaining lines
-                                if (
-                                    CONDITIONAL_CONTROL_FLOW_REGEX.match(line) or CONDITIONAL_DBCC_FLOW_REGEX.match(line) or 
-                                    UNCONDITIONAL_CONTROL_FLOW_REGEX.match(line) or FUNCTION_EXIT_REGEX.match(line) or
-                                    FUNCTION_DECLARATION_REGEX.match(line) or FUNCTION_SIZE_CALCULATION_REGEX.match(line)
-                                ):
-                                    break
-
-                                if match := (move_symbol_with_disp_into_an_pattern.match(line) or lea_symbol_with_disp_into_an_pattern.match(line)):
-                                    this_symbolName = match.group(1)
-                                    # Ensure same symbols and aN is not in the source eas
-                                    if symbolName_1 == this_symbolName and match.group(5) not in eas:
-                                        found_companion_lea_move_instr = True
-                                        companion_disp = 0 if not match.group(3) else int(match.group(3))
-                                        aN = match.group(5)
-                                        break
+                            search_result = search_backwards_for_loading_symbolName(len(modified_lines)-4, modified_lines, symbolName_1, eas)
+                            aN, found_companion_lea_move_instr, companion_disp = search_result
 
                             is_any_aN_free_after_use = False
 
@@ -12506,12 +12630,12 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 3)
 
                     # Clear consecutive memory. Different size accesor.
-                    # clr.[bw]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [40,44] cycles.
-                    # clr.[bw]  symbol_or_mem+Q          move.l   xN,symbol_or_mem+offset
-                    # clr.[bw]  symbol_or_mem+R
+                    # clr.[bw]  symbolName+P    ->    moveq    #0,xN        ; Saves [40,44] cycles.
+                    # clr.[bw]  symbolName+Q          move.l   xN,symbolName+offset
+                    # clr.[bw]  symbolName+R
                     # Size combinations: bbw, bwb, wbb
-                    # Where symbol_or_mem+P = symbol_or_mem+Q +/- 1/2
-                    # Where symbol_or_mem+Q = symbol_or_mem+R +/- 1/2
+                    # Where symbolName+P = symbolName+Q +/- 1/2
+                    # Where symbolName+Q = symbolName+R +/- 1/2
                     # Needs xN free register, or a reg already holding 0.
                     # There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
                     elif size_strs.count('b') == 2 and size_strs.count('w') == 1:
@@ -12560,12 +12684,12 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                                         return (optimized_lines, 3)
 
                     # Clear consecutive memory. Different size accesor.
-                    # clr.[bl]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [30,34] cycles.
-                    # clr.[bl]  symbol_or_mem+Q          move.l   xN,symbol_or_mem+offset
-                    # clr.[bl]  symbol_or_mem+R          move.w   xN,symbol_or_mem+R
+                    # clr.[bl]  symbolName+P    ->    moveq    #0,xN        ; Saves [30,34] cycles.
+                    # clr.[bl]  symbolName+Q          move.l   xN,symbolName+offset
+                    # clr.[bl]  symbolName+R          move.w   xN,symbolName+R
                     # Size combinations: bbl, blb, lbb
-                    # Where symbol_or_mem+P = symbol_or_mem+Q +/- 1/4
-                    # Where symbol_or_mem+Q = symbol_or_mem+R +/- 1/4
+                    # Where symbolName+P = symbolName+Q +/- 1/4
+                    # Where symbolName+Q = symbolName+R +/- 1/4
                     # Needs xN free register, or a reg already holding 0.
                     # There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
                     elif size_strs.count('b') == 2 and size_strs.count('l') == 1:
@@ -12625,12 +12749,12 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                                         return (optimized_lines, 3)
 
                     # Clear consecutive memory. Different size accesor.
-                    # clr.[wl]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [36,40,44] cycles.
-                    # clr.[wl]  symbol_or_mem+Q          move.l   xN,xM
-                    # clr.[wl]  symbol_or_mem+R          movem.l  xN/xM,symbol_or_mem+offset
+                    # clr.[wl]  symbolName+P    ->    moveq    #0,xN        ; Saves [36,40,44] cycles.
+                    # clr.[wl]  symbolName+Q          move.l   xN,xM
+                    # clr.[wl]  symbolName+R          movem.l  xN/xM,symbolName+offset
                     # Size combinations: wwl, wlw, lww
-                    # Where symbol_or_mem+P = symbol_or_mem+Q +/- 2/4
-                    # Where symbol_or_mem+Q = symbol_or_mem+R +/- 2/4
+                    # Where symbolName+P = symbolName+Q +/- 2/4
+                    # Where symbolName+Q = symbolName+R +/- 2/4
                     # Needs xN/xM free registers, or as much as possible regs already holding 0.
                     # There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
                     elif size_strs.count('w') == 2 and size_strs.count('l') == 1:
@@ -12701,13 +12825,13 @@ def optimizeMultiLines_3 (i_line: int, lines: list[str], modified_lines: list[st
                                     return (optimized_lines, 3)
 
                     # Clear consecutive memory. Different size accesor.
-                    # clr.[wl]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [20,24,28] cycles.
-                    # clr.[wl]  symbol_or_mem+Q          move.l   xN,xM
-                    # clr.[wl]  symbol_or_mem+R          movem.l  xN/xM,symbol_or_mem+offset
-                    #                                    move.w   xN,symbol_or_mem+R
+                    # clr.[wl]  symbolName+P    ->    moveq    #0,xN        ; Saves [20,24,28] cycles.
+                    # clr.[wl]  symbolName+Q          move.l   xN,xM
+                    # clr.[wl]  symbolName+R          movem.l  xN/xM,symbolName+offset
+                    #                                    move.w   xN,symbolName+R
                     # Size combinations: llw, lwl, wll
-                    # Where symbol_or_mem+P = symbol_or_mem+Q +/- 2/4
-                    # Where symbol_or_mem+Q = symbol_or_mem+R +/- 2/4
+                    # Where symbolName+P = symbolName+Q +/- 2/4
+                    # Where symbolName+Q = symbolName+R +/- 2/4
                     # Needs xN/xM free registers, or as much as possible regs already holding 0.
                     # There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
                     elif size_strs.count('l') == 2 and size_strs.count('w') == 1:
@@ -14893,7 +15017,7 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
 
     # Clearing consecutive memory.
     # Note that gcc might use negative numbers.
-    clr_from_memory_address_pattern = r'^(\s*)clr\.([bwl])(\s+)#?(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?\s*(?:;.*)?$'
+    clr_from_memory_address_pattern = r'^(\s*)clr\.([bwl])(\s+)(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?\s*(?:;.*)?$'
     matchA = re_match(clr_from_memory_address_pattern, line_A)
     if matchA:
         matchB = re_match(clr_from_memory_address_pattern, line_B)
@@ -19047,7 +19171,7 @@ lea_symbolName_into_an_pattern = re.compile(
     r'^\s*lea\s+([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?,\s*(%a[0-7])'
 )
 
-def search_backwards_for_lea_or_move_functionName_into_aN(aN: str, lines: list[str], i_start: int, i_end: int) -> str:
+def search_backwards_for_loading_a_functionName_into_aN(aN: str, lines: list[str], i_start: int, i_end: int) -> str:
     """
     Search for lea symbolName,aN or move.[wl] #symbolName,aN and return symbolName
     """
@@ -19126,7 +19250,7 @@ def remove_simple_abi(lines: list[str]) -> list[str]:
             # Consider case jsr/jbsr/jmp (aN)
             if func_name.startswith('%a'):
                 aN = func_name
-                func_name = search_backwards_for_lea_or_move_functionName_into_aN(aN, lines, i-1, 0)
+                func_name = search_backwards_for_loading_a_functionName_into_aN(aN, lines, i-1, 0)
             if func_name in declared_functions:
                 # Collect the arguments being pushed into the stack along with the total sp adjustment.
                 # Visit up to N previous lines going backwards.
@@ -19224,7 +19348,7 @@ def remove_simple_abi(lines: list[str]) -> list[str]:
             # Consider case jsr/jbsr/jmp (aN)
             if func_name.startswith('%a'):
                 aN = func_name
-                func_name = search_backwards_for_lea_or_move_functionName_into_aN(aN, modified_lines_no_abi, i, 0)
+                func_name = search_backwards_for_loading_a_functionName_into_aN(aN, modified_lines_no_abi, i, 0)
             if func_name in args_pushed_per_function:
                 # Go backwards until we reach the end of arguments range
                 line_end_of_args_range = i - 1
@@ -19464,9 +19588,11 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + symbol_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
-                    if mem_addr.startswith(('0x','0X','$')):
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
                     if symbol_ops:
                         symbol_with_additional_ops_by_mem_address[mem_value_eval_ops] = (symbolName, symbol_ops)
 
@@ -19476,7 +19602,7 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                         if not symbol_ops and not (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                             optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{symbolName}.w'
                         else:
-                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{mem_value_eval_ops_str}.w'
+                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{mem_value_eval_ops_str}.w'
                     else:  # move
                         aN = match.group(9)
                         if not symbol_ops and not (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
@@ -19503,9 +19629,11 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + mem_addr_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
-                    if mem_addr.startswith(('0x','0X','$')):
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
 
                     # NOTE: gcc doesn't allow movea.s/clr.s mem_address.w +/-/* N
                     if instr == 'clr':
@@ -19538,7 +19666,11 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + symbol_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
+                        mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
                     if symbol_ops:
                         symbol_with_additional_ops_by_mem_address[mem_value_eval_ops] = (symbolName, symbol_ops)
 
@@ -19575,9 +19707,11 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                     # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
                     if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         continue
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
-                    if mem_addr.startswith(('0x','0X','$')):
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
 
                     # NOTE: gcc doesn't allow lea/pea mem_address.w +/-/* N
                     if instr == 'pea':
@@ -19609,10 +19743,14 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + symbol_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    aN_or_ea = match.group(9)
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
+                        mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
                     if symbol_ops:
                         symbol_with_additional_ops_by_mem_address[mem_value_eval_ops] = (symbolName, symbol_ops)
+                    aN_or_ea = match.group(9)
 
                     # NOTE: gcc doesn't allow add*/sub*/cmp*.s symbolName.w +/-/* N
                     # NOTE: gcc doesn't allow add*/sub*/cmp*.s symbolName.w if symbolName is at higher RAM. It fails with: relocation truncated to fit: R_68K_16 against `.bss'
@@ -19642,10 +19780,12 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                     # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
                     if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         continue
-                    aN_or_ea = match.group(9)
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
-                    if mem_addr.startswith(('0x','0X','$')):
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
+                    aN_or_ea = match.group(9)
 
                     # NOTE: gcc doesn't allow add*/sub*/cmp*.s mem_address.w +/-/* N
                     optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{mem_value_eval_ops_str}.w,{aN_or_ea}'
@@ -19672,7 +19812,11 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + symbol_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
+                        mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
                     if symbol_ops:
                         symbol_with_additional_ops_by_mem_address[mem_value_eval_ops] = (symbolName, symbol_ops)
 
@@ -19703,9 +19847,11 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                     # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
                     if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         continue
-                    mem_value_eval_ops_str = str(mem_value_eval_ops)
-                    if mem_addr.startswith(('0x','0X','$')):
+                    mem_value_eval_ops_str = ''
+                    if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         mem_value_eval_ops_str = f'0x{mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
+                    else:
+                        mem_value_eval_ops_str = str(mem_value_eval_ops)
 
                     # NOTE: gcc doesn't allow cmpi/andi.s mem_address.w +/-/* N
                     optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{imm},{mem_value_eval_ops_str}.w'

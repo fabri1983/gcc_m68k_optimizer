@@ -2202,49 +2202,49 @@ There is a penalty of 4 cycles if first free reg is an address reg due to: suba.
 
 ```asm
 Clear consecutive memory. Different size accesor.
-clr.[bw]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [40,44] cycles.
-clr.[bw]  symbol_or_mem+Q          move.l   xN,symbol_or_mem+offset
-clr.[bw]  symbol_or_mem+R
+clr.[bw]  symbolName+P    ->    moveq    #0,xN        ; Saves [40,44] cycles.
+clr.[bw]  symbolName+Q          move.l   xN,symbolName+offset
+clr.[bw]  symbolName+R
 Size combinations: bbw, bwb, wbb
-Where symbol_or_mem+P = symbol_or_mem+Q +/- 1/2
-Where symbol_or_mem+Q = symbol_or_mem+R +/- 1/2
+Where symbolName+P = symbolName+Q +/- 1/2
+Where symbolName+Q = symbolName+R +/- 1/2
 Needs xN free register, or a reg already holding 0.
 There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
 ```
 
 ```asm
 Clear consecutive memory. Different size accesor.
-clr.[bl]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [30,34] cycles.
-clr.[bl]  symbol_or_mem+Q          move.l   xN,symbol_or_mem+offset
-clr.[bl]  symbol_or_mem+R          move.w   xN,symbol_or_mem+R
+clr.[bl]  symbolName+P    ->    moveq    #0,xN        ; Saves [30,34] cycles.
+clr.[bl]  symbolName+Q          move.l   xN,symbolName+offset
+clr.[bl]  symbolName+R          move.w   xN,symbolName+R
 Size combinations: bbl, blb, lbb
-Where symbol_or_mem+P = symbol_or_mem+Q +/- 1/4
-Where symbol_or_mem+Q = symbol_or_mem+R +/- 1/4
+Where symbolName+P = symbolName+Q +/- 1/4
+Where symbolName+Q = symbolName+R +/- 1/4
 Needs xN free register, or a reg already holding 0.
 There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
 ```
 
 ```asm
 Clear consecutive memory. Different size accesor.
-clr.[wl]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [36,40,44] cycles.
-clr.[wl]  symbol_or_mem+Q          move.l   xN,xM
-clr.[wl]  symbol_or_mem+R          movem.l  xN/xM,symbol_or_mem+offset
+clr.[wl]  symbolName+P    ->    moveq    #0,xN        ; Saves [36,40,44] cycles.
+clr.[wl]  symbolName+Q          move.l   xN,xM
+clr.[wl]  symbolName+R          movem.l  xN/xM,symbolName+offset
 Size combinations: wwl, wlw, lww
-Where symbol_or_mem+P = symbol_or_mem+Q +/- 2/4
-Where symbol_or_mem+Q = symbol_or_mem+R +/- 2/4
+Where symbolName+P = symbolName+Q +/- 2/4
+Where symbolName+Q = symbolName+R +/- 2/4
 Needs xN/xM free registers, or as much as possible regs already holding 0.
 There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
 ```
 
 ```asm
 Clear consecutive memory. Different size accesor.
-clr.[wl]  symbol_or_mem+P    ->    moveq    #0,xN        ; Saves [20,24,28] cycles.
-clr.[wl]  symbol_or_mem+Q          move.l   xN,xM
-clr.[wl]  symbol_or_mem+R          movem.l  xN/xM,symbol_or_mem+offset
-                                   move.w   xN,symbol_or_mem+R
+clr.[wl]  symbolName+P    ->    moveq    #0,xN        ; Saves [20,24,28] cycles.
+clr.[wl]  symbolName+Q          move.l   xN,xM
+clr.[wl]  symbolName+R          movem.l  xN/xM,symbolName+offset
+                                   move.w   xN,symbolName+R
 Size combinations: llw, lwl, wll
-Where symbol_or_mem+P = symbol_or_mem+Q +/- 2/4
-Where symbol_or_mem+Q = symbol_or_mem+R +/- 2/4
+Where symbolName+P = symbolName+Q +/- 2/4
+Where symbolName+Q = symbolName+R +/- 2/4
 Needs xN/xM free registers, or as much as possible regs already holding 0.
 There is a penalty of 4 cycles if first free reg is an address reg due to: suba.l xN,xN
 ```
@@ -2575,7 +2575,7 @@ Needs a free address register aN.
 ```asm
 Writing multiple values from random memory or regs to random memory.
 move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
-move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- use P disp relative to the lea we found (if any)
 move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
 move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
                                       move.s  <ea_4>,S-P(aN)
@@ -2867,7 +2867,7 @@ Note: Ensure Am is not used afterwards unless is overwritten/cleared before any 
 ```asm
 Writing multiple values from random memory or regs to random memory.
 move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
-move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- needs a disp relative to the lea we found (if any)
+move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- use P disp relative to the lea we found (if any)
 move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
 move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
 move.s  <ea_5>,symbolName+T           move.s  <ea_4>,S-P(aN)
@@ -3099,6 +3099,22 @@ move.s disp4(aN),(aM)              move.s -(aN)+,(aM)
 move.s disp5(aN),(aM)              move.s -(aN)+,(aM)
 lea    val(aN),aN                  lea    val-N*s(aN),aN
 Where s is w/l
+```
+
+```asm
+Writing multiple values from random memory or regs to random memory.
+move.s  <ea_1>,symbolName+P     ->    lea symbolName+P,aN   <-- optional        ; Saves [4,8,12] cycles.
+move.s  <ea_2>,symbolName+Q           move.s  <ea_1>,(aN)   <-- use P disp relative to the lea we found (if any)
+move.s  <ea_3>,symbolName+R           move.s  <ea_2>,Q-P(aN)
+move.s  <ea_4>,symbolName+S           move.s  <ea_3>,R-P(aN)
+move.s  <ea_5>,symbolName+T           move.s  <ea_4>,S-P(aN)
+move.s  <ea_6>,symbolName+U           move.s  <ea_5>,T-P(aN)
+                                      move.s  <ea_6>,U-P(aN)
+Where the difference between P/Q/R/S/T/U is not 1/2/4. Next pattern considers that case.
+Where every difference is: abs(diff) <= 32767
+Search backwards for move/lea symbolName[+-N],aN for extra cycles saving.
+Needs a free aN address register only if we couldn't find the load of symbol into aN.
+Ensure aN is not used in the <ea>.
 ```
 
 ```asm
