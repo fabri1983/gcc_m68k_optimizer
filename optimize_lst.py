@@ -18123,7 +18123,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
 
             from optimize_mul_patterns import mulu_high_word_important
             result_mul = mulu_high_word_important(line, i_line, lines, modified_lines)
-            return result
+            return result_mul
 
     ############################################################################
     # Multiplication by constant
