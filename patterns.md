@@ -29,8 +29,16 @@ the canonical address to reduce its size:
 - If higher word is 0x0000 (SGDK's ROM start) and lower word <= 0x7fff (SGDK_LOW_ROM_END) -> 
 	we can use .w and let the sign extension fills the higher word with 0s.
 - If higher word is 0xE0FF (SGDK's RAM start) and lower word >= 0x8000 (high half RAM) ->
-	we can use .w and let the sign extension fills the higher word with 1s, given that the m68k cpu only cares the first 24 bits.
-	NOTE: when dealing with memory values, not symbols, on higher RAM the optimization fails unless SGDK_HIGH_RAM_START is 0xFFFF8000.
+	we can use .w and let the sign extension fills the higher word with 1s, given that the m68k cpu 
+	only cares the first 24 bits.
+	NOTE: when dealing with memory values, not symbols, on higher RAM the optimization fails because 
+	the address reg might be used afterwards in a operation that inspects or manipulates its full 32-bit value, 
+	for example:
+		- cmp.l aN,dN
+		- cmpa.l <ea>,aN
+		- move.l aN,dN followed by a full 32-bit operation
+		- adda.[wl]/suba.[wl]
+		- addq.l/subq.l
 Currently:
 	SGDK_LOW_ROM_END    = 0x00007FFF
 	SGDK_HIGH_RAM_START = 0xE0FF8000

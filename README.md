@@ -16,7 +16,7 @@ Features:
 - Best cost based choice in `movem` optmizations when registers are not in order.
 - Exploit address register sign extension.
 - Exploit address loading by a constant offset from another address register already loaded.
-- Local backward search for registers holding 0 to be used for rapidly clear of memory or reset a register.
+- Local backward search for registers holding 0 to be used for rapidly clearing memory and all or part of a register.
 - Multiple lines span optimizations: up to 8 lines for pattern matching optimizations.
 - Many more optimizations.
 - See the full list of patterns in [patterns.md](patterns.md "patterns.md").
@@ -25,7 +25,7 @@ This python script is intended to be executed by gcc plugin feature at `PLUGIN_F
 the last opportunity we have to access assembly code before exiting gcc and start the linking phase.
 
 At `PLUGIN_FINISH` phase we can access the m68k assembly code (in MIT Syntax AT&T-style) generated from all the **.c units** in our project 
-and those by the **SGDK** library, including the inline asm blocks (you can skip them if needed). Assembly units **.s, .S, .asm** are excluded from this phase.
+and those by the **SGDK** library, including the inline asm blocks (omitted by default but is configurable). Assembly units **.s, .S, .asm** are excluded from this phase.
 
 The optimizations depend heavily on the project you run on it. On some, it saves 1% of CPU per frame 
 (approximately 2 scanlines), which is a sign that the project's hot path might be better rewritten in asm (if not already).
