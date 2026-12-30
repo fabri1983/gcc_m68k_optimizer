@@ -7,18 +7,18 @@
 | [`optimizeSingleLine_MovemWithSingleRegister`](#optimizesingleline_movemwithsingleregister) | 4 |
 | [`optimizeSingleLine_Peepholes`](#optimizesingleline_peepholes) | 101 |
 | [`optimizeMultiLines_SymbolOrMemByOffset`](#optimizemultilines_symbolormembyoffset) | 1 |
-| [`optimizeMultiLines_2`](#optimizemultilines_2) | 153 |
+| [`optimizeMultiLines_2`](#optimizemultilines_2) | 155 |
 | [`optimizeMultiLines_3`](#optimizemultilines_3) | 37 |
-| [`optimizeMultiLines_4`](#optimizemultilines_4) | 47 |
-| [`optimizeMultiLines_5`](#optimizemultilines_5) | 24 |
-| [`optimizeMultiLines_6`](#optimizemultilines_6) | 17 |
+| [`optimizeMultiLines_4`](#optimizemultilines_4) | 48 |
+| [`optimizeMultiLines_5`](#optimizemultilines_5) | 25 |
+| [`optimizeMultiLines_6`](#optimizemultilines_6) | 18 |
 | [`optimizeMultiLines_7`](#optimizemultilines_7) | 9 |
 | [`optimizeMultiLines_8`](#optimizemultilines_8) | 5 |
 | [`muls_high_word_important`](#muls_high_word_important) | 35 |
 | [`mulu_high_word_important`](#mulu_high_word_important) | 26 |
 | [`muls_high_word_not_important`](#muls_high_word_not_important) | 46 |
 | [`mulu_high_word_not_important`](#mulu_high_word_not_important) | 113 |
-| **Total** | **628** |
+| **Total** | **634** |
 
 ---
 
