@@ -4462,11 +4462,11 @@ IS_DIV_INSTRUCTION_REGEX = re.compile(r'^\s*(?:divs|divu)(?:\.w)?\s+[^,]+,\s*%d[
 
 IS_MOVEQ_OR_MOVE_IMM_INSTRUCTION_REGEX = re.compile(r'^\s*(?:moveq|move)(?:\.[bwl])?\s+#[^,]+,\s*%d[0-7]')
 
-IS_MUL_INSTRUCTION_REGEX = re.compile(r'^\s*(?:muls|mulu)(?:\.w)?\s+[^,]+,\s*%d[0-7]')
+IS_MUL_IMM_INSTRUCTION_REGEX = re.compile(r'^\s*(?:muls|mulu)(?:\.w)?\s+#[^,]+,\s*%d[0-7]')
 
-IS_MULS_INSTRUCTION_REGEX = re.compile(r'^\s*muls(?:\.w)?\s+[^,]+,\s*%d[0-7]')
+IS_MULS_IMM_INSTRUCTION_REGEX = re.compile(r'^\s*muls(?:\.w)?\s+#[^,]+,\s*%d[0-7]')
 
-IS_MULU_INSTRUCTION_REGEX = re.compile(r'^\s*mulu(?:\.w)?\s+[^,]+,\s*%d[0-7]')
+IS_MULU_IMM_INSTRUCTION_REGEX = re.compile(r'^\s*mulu(?:\.w)?\s+#[^,]+,\s*%d[0-7]')
 
 IS_LSL_INSTRUCTION_REGEX = re.compile(r'^\s*lsl\.[bwl]\s+[^,]+,\s*%d[0-7]')
 
@@ -18110,36 +18110,40 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # High word of the result is important
     ############################################################################
 
-    if OPTIMIZE_MULTIPLICATION_HIGH_WORD_IMPORTANT and IS_MUL_INSTRUCTION_REGEX.match(line):
+    if OPTIMIZE_MULTIPLICATION_HIGH_WORD_IMPORTANT and IS_MUL_IMM_INSTRUCTION_REGEX.match(line):
 
-        if IS_MULS_INSTRUCTION_REGEX.match(line):
+        if IS_MULS_IMM_INSTRUCTION_REGEX.match(line):
 
             from optimize_mul_patterns import muls_high_word_important
-            return muls_high_word_important(line, i_line, lines, modified_lines)
+            result_mul = muls_high_word_important(line, i_line, lines, modified_lines)
+            return result_mul
 
         # High word of result is important
-        if IS_MULU_INSTRUCTION_REGEX.match(line):
+        if IS_MULU_IMM_INSTRUCTION_REGEX.match(line):
 
             from optimize_mul_patterns import mulu_high_word_important
-            return mulu_high_word_important(line, i_line, lines, modified_lines)
+            result_mul = mulu_high_word_important(line, i_line, lines, modified_lines)
+            return result
 
     ############################################################################
     # Multiplication by constant
     # High word of the result is NOT important
     ############################################################################
 
-    if OPTIMIZE_MULTIPLICATION_HIGH_WORD_NOT_IMPORTANT and IS_MUL_INSTRUCTION_REGEX.match(line):
+    if OPTIMIZE_MULTIPLICATION_HIGH_WORD_NOT_IMPORTANT and IS_MUL_IMM_INSTRUCTION_REGEX.match(line):
 
-        if IS_MULS_INSTRUCTION_REGEX.match(line):
+        if IS_MULS_IMM_INSTRUCTION_REGEX.match(line):
 
             from optimize_mul_patterns import muls_high_word_not_important
-            return muls_high_word_not_important(line, i_line, lines, modified_lines)
+            result_mul = muls_high_word_not_important(line, i_line, lines, modified_lines)
+            return result_mul
 
         # High word of result is NOT important
-        if IS_MULU_INSTRUCTION_REGEX.match(line):
+        if IS_MULU_IMM_INSTRUCTION_REGEX.match(line):
 
             from optimize_mul_patterns import mulu_high_word_not_important
-            return mulu_high_word_not_important(line, i_line, lines, modified_lines)
+            result_mul = mulu_high_word_not_important(line, i_line, lines, modified_lines)
+            return result_mul
 
     ############################################################################
     # Division by constant

@@ -792,30 +792,21 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
             optimized_line = f'{m.group(1)}moveq{m.group(2)}#0,{dN}'
             return ([optimized_line], True)
 
-        # mulu.w  #1,dN     ->   moveq   #0,dM    ; Saves 36 cycles
-        #                        move.w  dN,dM
+        # mulu.w  #1,dN     ->   swap    dN       ; Saves 32 cycles
+        #                        clr.w   dN
+        #                        swap    dN
         case 1:
-            dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
-            is_dM_free_after_use = True
-            if dM is None:
-                is_dM_free_after_use = False
-                dM = find_unused_DATA_regs([dN], i_line, lines, modified_lines)[0]
-            if dM is not None:
-                optimized_lines = [
-                    f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
-                    f'{m.group(1)}move.w{m.group(2)}{dN},{dM}'
-                ]
-                if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
-                    return (optimized_lines, True)
-                elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
-                    return (optimized_lines, True)
-            return ([], False)  # no free register -> not available optimization
+            optimized_lines = [
+                f'{m.group(1)}swap,{dN}',
+                f'{m.group(1)}clr.w{dN}',
+                f'{m.group(1)}swap,{dN}'
+            ]
+            return (optimized_lines, True)
 
-        # mulu.w  #2,dN     ->   moveq   #0,dM    ; Saves 28 cycles
+        # mulu.w  #2,dN     ->   moveq   #0,dM    ; Saves 24 cycles
         #                        move.w  dN,dM
         #                        add.l   dM,dM
+        #                        move.l  dM,dN
         case 2:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -826,21 +817,20 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #3,dN     ->   moveq   #0,dM    ; Saves 18 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        add.l   dM,dM
-        #                        add.l   dN,dM
+        #                        add.l   dN,dN
+        #                        add.l   dM,dN
         case 3:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -852,20 +842,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #4,dN     ->   moveq   #0,dM    ; Saves 24 cycles
+        # mulu.w  #4,dN     ->   moveq   #0,dM    ; Saves 20 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #2,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #2,dN
         case 4:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -876,21 +865,20 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #5,dN     ->   moveq   #0,dM    ; Saves 14 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #2,dM
-        #                        add.l   dN,dM
+        #                        lsl.l   #2,dN
+        #                        add.l   dM,dN
         case 5:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -902,23 +890,21 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #6,dN     ->   moveq   #0,dM    ; Saves 10 cycles
         #                        move.w  dN,dM
-        #                        add.l   dM,dM
         #                        move.l  dM,dN
-        #                        add.l   dM,dM
-        #                        add.l   dN,dM
+        #                        add.l   dN,dN
+        #                        add.l   dM,dN
+        #                        add.l   dN,dN
         case 6:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -929,24 +915,22 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #7,dN     ->   moveq   #0,dM    ; Saves 14 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #3,dM
-        #                        sub.l   dN,dM
+        #                        lsl.l   #3,dN
+        #                        sub.l   dM,dN
         case 7:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -958,20 +942,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #8,dN     ->   moveq   #0,dM     ; Saves 22 cycles
+        # mulu.w  #8,dN     ->   moveq   #0,dM     ; Saves 18 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #3,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #3,dN
         case 8:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -982,21 +965,20 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #9,dN     ->   moveq   #0,dM    ; Saves 12 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #3,dM
-        #                        add.l   dN,dM
+        #                        lsl.l   #3,dN
+        #                        add.l   dM,dN
         case 9:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1008,23 +990,21 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #10,dN    ->   moveq   #0,dM    ; Saves 6 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #2,dM
-        #                        add.l   dN,dM
-        #                        add.l   dM,dM
+        #                        lsl.l   #2,dN
+        #                        add.l   dM,dN
+        #                        add.l   dN,dN
         case 10:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1036,25 +1016,23 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #11,dN    ->   moveq   #0,dM    ; Saves 8 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        add.l   dN,dM
-        #                        add.l   dN,dM
-        #                        lsl.l   #2,dM
-        #                        sub.l   dN,dM
+        #                        add.l   dN,dN
+        #                        add.l   dM,dN
+        #                        lsl.l   #2,dN
+        #                        sub.l   dM,dN
         case 11:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1066,25 +1044,23 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #14,dN    ->   moveq   #0,dM    ; Saves 6 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #3,dM
-        #                        sub.l   dN,dM
-        #                        add.l   dM,dM
+        #                        lsl.l   #3,dN
+        #                        sub.l   dM,dN
+        #                        add.l   dN,dN
         case 14:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1096,23 +1072,21 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #15,dN    ->   moveq   #0,dM    ; Saves 14 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #4,dM
-        #                        sub.l   dN,dM
+        #                        lsl.l   #4,dN
+        #                        sub.l   dM,dN
         case 15:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1124,20 +1098,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#4,{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#4,{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #16,dN    ->   moveq   #0,dM    ; Saves 20 cycles
+        # mulu.w  #16,dN    ->   moveq   #0,dM    ; Saves 16 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #4,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #4,dN
         case 16:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1148,21 +1121,20 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#4,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#4,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #17,dN    ->   moveq   #0,dM    ; Saves 10 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #4,dM
-        #                        add.l   dN,dM
+        #                        lsl.l   #4,dN
+        #                        add.l   dM,dN
         case 17:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1174,23 +1146,21 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#4,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#4,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #18,dN    ->   moveq   #0,dM    ; Saves 4 cycles
         #                        move.w  dN,dM
-        #                        add.l   dM,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #3,dM
-        #                        add.l   dN,dM
+        #                        lsl.l   #3,dN
+        #                        add.l   dM,dN
+        #                        add.l   dN,dN
         case 18:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1201,25 +1171,23 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #20,dN    ->   moveq   #0,dM    ; Saves 2 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #2,dM
-        #                        add.l   dN,dM
-        #                        lsl.l   #2,dM
+        #                        lsl.l   #2,dN
+        #                        add.l   dM,dN
+        #                        lsl.l   #2,dN
         case 20:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1231,24 +1199,22 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#2,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #24,dN    ->   moveq   #0,dM    ; Saves 4 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        add.l   dM,dM
-        #                        add.l   dN,dM
-        #                        lsl.l   #3,dM
+        #                        add.l   dN,dN
+        #                        add.l   dM,dN
+        #                        lsl.l   #3,dN
         case 24:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1260,24 +1226,22 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}add.l{m.group(2)}{dM},{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dM}'
+                    f'{m.group(1)}add.l{m.group(2)}{dN},{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#3,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #30,dN    ->   moveq   #0,dM    ; Saves 4 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #5,dM
-        #                        sub.l   dN,dM
-        #                        sub.l   dN,dM
+        #                        lsl.l   #5,dN
+        #                        sub.l   dM,dN
+        #                        sub.l   dM,dN
         case 30:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1289,23 +1253,21 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #31,dN    ->   moveq   #0,dM    ; Saves 14 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #5,dM
-        #                        sub.l   dN,dM
+        #                        lsl.l   #5,dN
+        #                        sub.l   dM,dN
         case 31:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1317,20 +1279,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dM}',
-                    f'{m.group(1)}sub.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dN}',
+                    f'{m.group(1)}sub.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #32,dN    ->   moveq   #0,dM    ; Saves 18 cycles
+        # mulu.w  #32,dN    ->   moveq   #0,dM    ; Saves 14 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #5,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #5,dN
         case 32:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1341,21 +1302,20 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
         # mulu.w  #33,dN    ->   moveq   #0,dM    ; Saves 8 cycles
         #                        move.w  dN,dM
         #                        move.l  dM,dN
-        #                        lsl.l   #5,dM
-        #                        add.l   dN,dM
+        #                        lsl.l   #5,dN
+        #                        add.l   dM,dN
         case 33:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1367,20 +1327,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
                     f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dM}',
-                    f'{m.group(1)}add.l{m.group(2)}{dN},{dM}'
+                    f'{m.group(1)}lsl.l{m.group(2)}#5,{dN}',
+                    f'{m.group(1)}add.l{m.group(2)}{dM},{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #64,dN    ->   moveq   #0,dM    ; Saves 16 cycles
+        # mulu.w  #64,dN    ->   moveq   #0,dM    ; Saves 12 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #6,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #6,dN
         case 64:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1391,19 +1350,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#6,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#6,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #128,dN   ->   moveq   #0,dM    ; Saves 14 cycles
+        # mulu.w  #128,dN   ->   moveq   #0,dM    ; Saves 10 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #7,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #7,dN
         case 128:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1414,19 +1373,19 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#7,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#7,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
-        # mulu.w  #256,dN   ->   moveq   #0,dM    ; Saves 12 cycles
+        # mulu.w  #256,dN   ->   moveq   #0,dM    ; Saves 8 cycles
         #                        move.w  dN,dM
-        #                        lsl.l   #8,dM
+        #                        move.l  dM,dN
+        #                        lsl.l   #8,dN
         case 256:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
@@ -1437,13 +1396,12 @@ def mulu_high_word_important(line, i_line, lines, modified_lines) -> tuple[list[
                 optimized_lines = [
                     f'{m.group(1)}moveq{m.group(2)}#0,{dM}',
                     f'{m.group(1)}move.w{m.group(2)}{dN},{dM}',
-                    f'{m.group(1)}lsl.l{m.group(2)}#8,{dM}'
+                    f'{m.group(1)}move.l{m.group(2)}{dM},{dN}',
+                    f'{m.group(1)}lsl.l{m.group(2)}#8,{dN}'
                 ]
                 if is_dM_free_after_use:
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
                 elif add_regs_into_push_pop_if_not_scratch_or_in_interrupt([dM], i_line, lines, modified_lines):
-                    replace_xN_by_xM_in_next_lines(dN, dM, i_line, lines, modified_lines)
                     return (optimized_lines, True)
             return ([], False)  # no free register -> not available optimization
 
