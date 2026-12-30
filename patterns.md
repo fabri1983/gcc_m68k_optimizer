@@ -36,12 +36,12 @@ Currently:
 	SGDK_HIGH_RAM_START = 0xE0FF8000
 
 ```asm
-move.s  #symbolName,aN    ->   move.s  #symbol_or_mem.w,aN      ; Saves 4 cycles
+move.s  #symbolName,aN    ->   move.w  #symbol_or_mem.w,aN      ; Saves 4 cycles
 clr.s   symbolName        ->   clr.s   symbol_or_mem.w          ; Saves 4 cycles
 ```
 
 ```asm
-move.s  #mem_address,aN   ->   move.s  #mem_address.w,aN        ; Saves 4 cycles
+move.s  #mem_address,aN   ->   move.w  #mem_address.w,aN        ; Saves 4 cycles
 clr.s   mem_address       ->   clr.s   mem_address.w            ; Saves 4 cycles
 ```
 

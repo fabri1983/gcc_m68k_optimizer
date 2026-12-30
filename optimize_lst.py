@@ -19427,10 +19427,10 @@ def remove_simple_abi(lines: list[str]) -> list[str]:
     return modified_lines_no_abi
 
 move_canonical_symbol_pattern = re.compile(
-    r'^(\s*)(move|movea)\.([wl])(\s+)#([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
+    r'^(\s*)(movea?)\.([wl])(\s+)#([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 move_canonical_mem_address_pattern = re.compile(
-    r'^(\s*)(move|movea)\.([wl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
+    r'^(\s*)(movea?)\.([wl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(\.[wl])?([\-\+\*]\d+)?(\.[bwl])?,\s*(%a[0-7]|%sp)'
 )
 clr_canonical_symbol_pattern = re.compile(
     r'^(\s*)(clr)\.([bwl])(\s+)([a-zA-Z_\.][0-9a-zA-Z_\.]+)(\.[wl])?([\-\+]\d+)?(\.[bwl])?\s*(?:;.*)?$'
@@ -19488,8 +19488,16 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
     - If higher word is 0x0000 (SGDK's ROM start) and lower word <= 0x7fff (SGDK_LOW_ROM_END) -> 
         we can use .w and let the sign extension fills the higher word with 0s.
     - If higher word is 0xE0FF (SGDK's RAM start) and lower word >= 0x8000 (high half RAM) ->
-        we can use .w and let the sign extension fills the higher word with 1s, given that the m68k cpu only cares the first 24 bits.
-        NOTE: when dealing with memory values, not symbols, on higher RAM the optimization fails unless SGDK_HIGH_RAM_START is 0xFFFF8000.
+        we can use .w and let the sign extension fills the higher word with 1s, given that the m68k cpu 
+        only cares the first 24 bits.
+        NOTE: when dealing with memory values, not symbols, on higher RAM the optimization fails because 
+        the address reg might be used afterwards in a operation that inspects or manipulates its full 32-bit value, 
+        for example:
+            - cmp.l aN,dN
+            - cmpa.l <ea>,aN
+            - move.l aN,dN followed by a full 32-bit operation
+            - adda.[wl]/suba.[wl]
+            - addq.l/subq.l
     Currently:
         SGDK_LOW_ROM_END    = 0x00007FFF
         SGDK_HIGH_RAM_START = 0xE0FF8000
@@ -19567,7 +19575,7 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
 
         optimized_line = ''
 
-        # move.s  #symbolName,aN   ->   move.s  #symbol_or_mem.w,aN        ; Saves 4 cycles
+        # move.s  #symbolName,aN   ->   move.w  #symbol_or_mem.w,aN        ; Saves 4 cycles
         # clr.s   symbolName       ->   clr.s   symbol_or_mem.w            ; Saves 4 cycles
         if match := (move_canonical_symbol_pattern.match(line) or clr_canonical_symbol_pattern.match(line)):
             instr = match.group(2)
@@ -19600,20 +19608,21 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                     # NOTE: gcc doesn't allow movea.s/clr.s symbolName.w if symbolName is at higher RAM. It fails with: relocation truncated to fit: R_68K_16 against `.bss'
                     if instr == 'clr':
                         if not symbol_ops and not (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{symbolName}.w'
+                            optimized_line = f'{match.group(1)}clr.{s}{match.group(4)}{symbolName}.w'
                         else:
-                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{mem_value_eval_ops_str}.w'
-                    else:  # move
+                            optimized_line = f'{match.group(1)}clr.{s}{match.group(4)}{mem_value_eval_ops_str}.w'
+                    else:  # move/movea
                         aN = match.group(9)
                         if not symbol_ops and not (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{symbolName}.w,{aN}'
+                            optimized_line = f'{match.group(1)}movea.w{match.group(4)}{symbolName}.w,{aN}'
                         else:
-                            # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
+                            # NOT_WORKING: when on higher RAM. See function description.
                             if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                                 continue
-                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{mem_value_eval_ops_str}.w,{aN}'
+                            optimized_line = f'{match.group(1)}movea.w{match.group(4)}#{mem_value_eval_ops_str}.w,{aN}'
+                            print_diff([line], i_line, [optimized_line])
 
-        # move.s  #mem_address,aN   ->   move.s  #mem_address.w,aN         ; Saves 4 cycles
+        # move.s  #mem_address,aN   ->   move.w  #mem_address.w,aN         ; Saves 4 cycles
         # clr.s   mem_address       ->   clr.s   mem_address.w             ; Saves 4 cycles
         elif match := (move_canonical_mem_address_pattern.match(line) or clr_canonical_mem_address_pattern.match(line)):
             instr = match.group(2)
@@ -19637,14 +19646,18 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
 
                     # NOTE: gcc doesn't allow movea.s/clr.s mem_address.w +/-/* N
                     if instr == 'clr':
-                        optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{mem_value_eval_ops_str}.w'
-                    else:  # move
-                        # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
-                        if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                            continue
-                        aN = match.group(9)
+                        optimized_line = f'{match.group(1)}clr.{s}{match.group(4)}{mem_value_eval_ops_str}.w'
+                    else:  # move/movea
                         if s == 'l':
-                            optimized_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{mem_value_eval_ops_str}.w,{aN}'
+                            # NOT_WORKING: when on higher RAM. See function description.
+                            if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
+                                continue
+                            aN = match.group(9)
+                            operand_s = '.w'
+                            if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END:
+                                operand_s = ''
+                            optimized_line = f'{match.group(1)}movea.w{match.group(4)}#{mem_value_eval_ops_str}{operand_s},{aN}'
+                            print_diff([line], i_line, [optimized_line])
 
         # lea     symbolName,aN     ->   lea     symbol_or_mem.w,aN        ; Saves 4 cycles
         # pea     symbolName        ->   pea     symbol_or_mem.w           ; Saves 4 cycles
@@ -19678,16 +19691,16 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                     # NOTE: gcc doesn't allow lea/pea symbolName.w if symbolName is at higher RAM. It fails with: relocation truncated to fit: R_68K_16 against `.bss'
                     if not symbol_ops and not (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         if instr == 'pea':
-                            optimized_line = f'{match.group(1)}{instr}{match.group(3)}{symbolName}.w'
+                            optimized_line = f'{match.group(1)}pea{match.group(3)}{symbolName}.w'
                         else:  # lea
                             aN = match.group(8)
-                            optimized_line = f'{match.group(1)}{instr}{match.group(3)}{symbolName}.w,{aN}'
+                            optimized_line = f'{match.group(1)}lea{match.group(3)}{symbolName}.w,{aN}'
                     else:
                         if instr == 'pea':
-                            optimized_line = f'{match.group(1)}{instr}{match.group(3)}{mem_value_eval_ops_str}.w'
+                            optimized_line = f'{match.group(1)}pea{match.group(3)}{mem_value_eval_ops_str}.w'
                         else:  # lea
                             aN = match.group(8)
-                            optimized_line = f'{match.group(1)}{instr}{match.group(3)}{mem_value_eval_ops_str}.w,{aN}'
+                            optimized_line = f'{match.group(1)}lea{match.group(3)}{mem_value_eval_ops_str}.w,{aN}'
 
         # lea     mem_address,aN    ->   lea     mem_address.w,aN          ; Saves 4 cycles
         # pea     mem_address       ->   pea     mem_address.w             ; Saves 4 cycles
@@ -19704,7 +19717,7 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + mem_addr_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
+                    # NOT_WORKING: when on higher RAM. See function description.
                     if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         continue
                     mem_value_eval_ops_str = ''
@@ -19715,10 +19728,10 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
 
                     # NOTE: gcc doesn't allow lea/pea mem_address.w +/-/* N
                     if instr == 'pea':
-                        optimized_line = f'{match.group(1)}{instr}{match.group(3)}{mem_value_eval_ops_str}.w'
+                        optimized_line = f'{match.group(1)}pea{match.group(3)}{mem_value_eval_ops_str}.w'
                     else:  # lea
                         aN = match.group(8)
-                        optimized_line = f'{match.group(1)}{instr}{match.group(3)}{mem_value_eval_ops_str}.w,{aN}'
+                        optimized_line = f'{match.group(1)}lea{match.group(3)}{mem_value_eval_ops_str}.w,{aN}'
 
         # add*/sub*.s   symbolName,aN   ->   add*/sub*.s   symbol_or_mem.w,aN      ; Saves 4 cycles
         # Only for add/adda/addq and sub/suba/subq
@@ -19777,7 +19790,7 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + mem_addr_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
+                    # NOT_WORKING: when on higher RAM. See function description.
                     if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         continue
                     mem_value_eval_ops_str = ''
@@ -19844,7 +19857,7 @@ def reduce_canonical_address_using_sign_extension(lines: list[str], symbols_file
                 mem_value = parseConstantUnsigned(mem_addr)
                 mem_value_eval_ops = evaluate_instr_math_expression(str(mem_value) + mem_addr_ops)
                 if (mem_value_eval_ops & 0xFFFFFFFF) <= SGDK_LOW_ROM_END or (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
-                    # NOT_WORKING: when on higher RAM, unless SGDK_HIGH_RAM_START is 0xFFFF8000
+                    # NOT_WORKING: when on higher RAM. See function description.
                     if (mem_value_eval_ops & 0xFFFFFFFF) >= SGDK_HIGH_RAM_START:
                         continue
                     mem_value_eval_ops_str = ''
@@ -19991,9 +20004,9 @@ def accomodate_canonical_address(lines: list[str], line_indexes_updated: list[in
                         new_mem_value_eval_ops = evaluate_instr_math_expression(str(new_mem_value) + mem_addr_ops)
                         new_mem_value_eval_ops_hex_str = f'0x{new_mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
                         if instr == 'clr':
-                            accomodated_line = f'{match.group(1)}{instr}.{s}{match.group(4)}{new_mem_value_eval_ops_hex_str}.w'
-                        else:  # move
-                            accomodated_line = f'{match.group(1)}{instr}.{s}{match.group(4)}#{new_mem_value_eval_ops_hex_str}.w,{aN}'
+                            accomodated_line = f'{match.group(1)}clr.{s}{match.group(4)}{new_mem_value_eval_ops_hex_str}.w'
+                        else:  # move/movea
+                            accomodated_line = f'{match.group(1)}movea.{s}{match.group(4)}#{new_mem_value_eval_ops_hex_str}.w,{aN}'
 
         # lea     mem_address.w,aN
         # pea     mem_address.w
@@ -20031,9 +20044,9 @@ def accomodate_canonical_address(lines: list[str], line_indexes_updated: list[in
                         new_mem_value_eval_ops = evaluate_instr_math_expression(str(new_mem_value) + mem_addr_ops)
                         new_mem_value_eval_ops_hex_str = f'0x{new_mem_value_eval_ops&0xFFFF:0>4x}'  # Convert to hex string 0x with 4 places
                         if instr == 'pea':
-                            accomodated_line = f'{match.group(1)}{instr}{match.group(3)}{new_mem_value_eval_ops_hex_str}.w'
+                            accomodated_line = f'{match.group(1)}pea{match.group(3)}{new_mem_value_eval_ops_hex_str}.w'
                         else:  # lea
-                            accomodated_line = f'{match.group(1)}{instr}{match.group(3)}{new_mem_value_eval_ops_hex_str}.w,{aN}'
+                            accomodated_line = f'{match.group(1)}lea{match.group(3)}{new_mem_value_eval_ops_hex_str}.w,{aN}'
 
         # add*/sub*.s   mem_address.w,aN
         # Valid for add/adda/addq and sub/suba/subq
@@ -20217,7 +20230,7 @@ def optimize_file(input_filename: str, output_filename: str, symbols_opt_filenam
         # It needs the symbols file generated in a previous compilation stage.
         print(f'[OPT_LOG {THIS_INVOKE_ID}] -- Reduce loading and branching of a canonical address using sign extension --')
 
-        print(f'[OPT_LOG {THIS_INVOKE_ID}] Single line patterns (use .w on symbol or address when possible)')
+        print(f'[OPT_LOG {THIS_INVOKE_ID}] Single line patterns (use .w on symbol or mem address when possible)')
         result_func = reduce_canonical_address_using_sign_extension(modified_lines, symbols_opt_filename)
         num_reduced_lines, num_reduced_patterns, line_indexes_updated, symbol_with_additional_ops_by_mem_address = result_func
         num_updated_lines_found += num_reduced_lines
