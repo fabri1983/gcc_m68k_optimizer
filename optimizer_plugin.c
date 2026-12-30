@@ -3,6 +3,7 @@
 #include <gcc-plugin.h>      // Must be first GCC header
 #include <plugin-version.h>  // For gcc_version
 #include <options.h>         // For global_options
+#include <diagnostic-core.h> // For error()
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -10,6 +11,9 @@
 #include <sys/stat.h>        // For file size
 #include <libgen.h>          // For dirname/basename
 #include <stdlib.h>          // For system()
+
+// Keep the "[PLUGIN]" prefix in error() messages without GCC style warnings
+#pragma GCC diagnostic ignored "-Wformat-diag"
 
 // ANSI color codes
 #define COLOR_RED     "\033[1;31m"
@@ -63,7 +67,7 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
     void *mem_filename_optimized = xmalloc(len + 5); // +5 -> ".opt" + null terminator
 	char *filename_optimized = (char*) mem_filename_optimized;
     if (!filename_optimized) {
-        PRINT_ERROR("Memory allocation failed for filename_optimized\n");
+        error("[PLUGIN] Memory allocation failed for filename_optimized");
         return;
     }
 
@@ -74,7 +78,8 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
     void *mem_filename_copy = xmalloc(len + 6); // +6 -> ".opt" + null terminator
 	char *filename_copy = (char*) mem_filename_copy;
     if (!filename_copy) {
-        PRINT_ERROR("Memory allocation failed for filename_copy\n");
+        error("[PLUGIN] Memory allocation failed for filename_copy");
+        free(filename_optimized);
         return;
     }
 
@@ -86,7 +91,7 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
 
 		FILE *fp_copy = fopen(filename_copy, "w");
 		if (!fp_copy) {
-			PRINT_ERROR("Failed to open %s for writing\n", filename_copy);
+			error("[PLUGIN] Failed to open %s for writing", filename_copy);
 			free(filename_optimized);
 			free(filename_copy);
 			return;
@@ -95,7 +100,7 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
 		// Open the original file for reading
 		FILE *fp_orig = fopen(filename, "r");
 		if (!fp_orig) {
-			PRINT_ERROR("Failed to open %s for reading\n", filename);
+			error("[PLUGIN] Failed to open %s for reading", filename);
 			fclose(fp_copy);
 			free(filename_optimized);
 			free(filename_copy);
@@ -135,7 +140,8 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
 
     int ret = system(command);
     if (ret != 0) {
-        PRINT_ERROR("Python optimizer failed with code %d\n", ret);
+        error("[PLUGIN] Python optimizer failed with code %d", ret);
+        if (!my_params->keep_files) remove(filename_optimized);
         free(filename_optimized);
 		free(filename_copy);
         return;
@@ -143,7 +149,8 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
 
     FILE *fp_opt = fopen(filename_optimized, "r");
     if (!fp_opt) {
-        PRINT_ERROR("Failed to open %s for reading\n", filename_optimized);
+        error("[PLUGIN] Failed to open %s for reading", filename_optimized);
+        if (!my_params->keep_files) remove(filename_optimized);
         free(filename_optimized);
 		free(filename_copy);
         return;
@@ -151,8 +158,9 @@ static void my_optimize_func(const char *filename, my_callback_params_t *my_para
 
     FILE *fp = fopen(filename, "w");
     if (!fp) {
-        PRINT_ERROR("Failed to open %s for writing\n", filename);
+        error("[PLUGIN] Failed to open %s for writing", filename);
         fclose(fp_opt);
+        if (!my_params->keep_files) remove(filename_optimized);
         free(filename_optimized);
 		free(filename_copy);
         return;
