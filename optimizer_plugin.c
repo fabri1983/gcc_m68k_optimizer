@@ -184,6 +184,16 @@ static void callback(void *gcc_data, void *user_data) {
 	free(my_params);
 }
 
+// Parse a boolean plugin argument. A missing or unrecognized value means false.
+static bool parse_bool_arg(const char *key, const char *value) {
+	if (value != NULL) {
+		if (strcasecmp(value, "true") == 0 || strcmp(value, "1") == 0) return true;
+		if (strcasecmp(value, "false") == 0 || strcmp(value, "0") == 0) return false;
+	}
+	PRINT_WARNING("Argument '%s' expects =1/true or =0/false, treated as false\n", key);
+	return false;
+}
+
 // Plugin entry point
 int plugin_init(struct plugin_name_args *plugin_info, struct plugin_gcc_version *version) {
 
@@ -199,39 +209,47 @@ int plugin_init(struct plugin_name_args *plugin_info, struct plugin_gcc_version 
 	my_params->symbols_opt_path = NULL;
 	my_params->symbols_canonical_path = NULL;
 
+	bool disabled = false;
+
 	for (int i=0; i < plugin_info->argc; i++)
-    {
+	{
+		const char *key = plugin_info->argv[i].key;
+		char *value = plugin_info->argv[i].value; // NULL if given without "=..."
+
 		// -fplugin-arg-optimizer_plugin-disable=1
-		// If parameter disable is 1 or true then avoid the plugin registration
-		if (strcmp(plugin_info->argv[i].key, "disable") == 0 &&
-				(strcasecmp(plugin_info->argv[i].value, "true") == 0 || strcasecmp(plugin_info->argv[i].value, "1") == 0)) {
-			free(my_params);
-			return 0;
+		if (strcmp(key, "disable") == 0) {
+			disabled = parse_bool_arg(key, value);
 		}
-
 		// -fplugin-arg-optimizer_plugin-keep-files=1
-		// If parameter keep-files is 1 or true then set user params struct accordingly
-		if (strcmp(plugin_info->argv[i].key, "keep-files") == 0 &&
-				(strcasecmp(plugin_info->argv[i].value, "true") == 0 || strcasecmp(plugin_info->argv[i].value, "1") == 0)) {
-			my_params->keep_files = true;
+		else if (strcmp(key, "keep-files") == 0) {
+			my_params->keep_files = parse_bool_arg(key, value);
 		}
-
 		// -fplugin-arg-optimizer_plugin-symbols-opt-path=<path_to_symbols_opt_file>
-		if (strcmp(plugin_info->argv[i].key, "symbols-opt-path") == 0) {
-			// Ensure the value is not missing
-			if (plugin_info->argv[i].value != NULL && strcmp(plugin_info->argv[i].value, "") != 0) {
-				my_params->symbols_opt_path = plugin_info->argv[i].value;
+		else if (strcmp(key, "symbols-opt-path") == 0) {
+			if (value != NULL && value[0] != '\0') {
+				my_params->symbols_opt_path = value;
+			} else {
+				PRINT_WARNING("Argument '%s' needs a path, ignored\n", key);
 			}
 		}
-
 		// -fplugin-arg-optimizer_plugin-symbols-canonical-path=<path_to_symbols_canonical_file>
-		if (strcmp(plugin_info->argv[i].key, "symbols-canonical-path") == 0) {
-			// Ensure the value is not missing
-			if (plugin_info->argv[i].value != NULL && strcmp(plugin_info->argv[i].value, "") != 0) {
-				my_params->symbols_canonical_path = plugin_info->argv[i].value;
+		else if (strcmp(key, "symbols-canonical-path") == 0) {
+			if (value != NULL && value[0] != '\0') {
+				my_params->symbols_canonical_path = value;
+			} else {
+				PRINT_WARNING("Argument '%s' needs a path, ignored\n", key);
 			}
 		}
-    }
+		else {
+			PRINT_WARNING("Unknown argument '%s', ignored\n", key);
+		}
+	}
+
+	// Checked after the loop, so every argument gets validated whatever the order
+	if (disabled) {
+		free(my_params);
+		return 0;
+	}
 
     register_callback(plugin_info->base_name, PLUGIN_FINISH, callback, (void *)my_params);
 
