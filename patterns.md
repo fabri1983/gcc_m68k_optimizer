@@ -949,8 +949,8 @@ move.s   <ea>,dN    ->    moveq   #mask,dN           ; Saves 4 cycles. Top bits 
 and.s    #mask,dN         and.s   <ea>,dN
 <ea>: effective address valid for AND instruction:
   dN   (aN)   (aN)+   -(aN)   d(aN)   d(aN,xN.s)   ABS.w   ABS.l   d(PC)   d(PC,xN.s)   imm
-Where s in xN.s is: b,w,l
 Note that gcc might put a symbol name instead of ABS.w or ABS.l: symbolName or #symbolName
+Ensure dN is not in <ea>.
 ```
 
 ```asm
@@ -1373,6 +1373,7 @@ Ensure dN is not used before is overwritten or cleared.
 Clear higher byte of lower word with 0xFF (255).
 move.w  <ea>,dN    ->   moveq   #0,dN       ; Saves 4 cycles. Top bits of dN different.
 and.w   #255,dN         move.b  <ea>,dN
+Ensure dN is not in <ea>.
 Only if dN is then used with .w or .b accessor before is overwritten/cleared.
 ```
 

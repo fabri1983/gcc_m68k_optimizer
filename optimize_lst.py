@@ -13390,22 +13390,20 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
     # and.s    #mask,dN         and.s   <ea>,dN
     # <ea>: effective address valid for AND instruction:
     #   dN   (aN)   (aN)+   -(aN)   d(aN)   d(aN,xN.s)   ABS.w   ABS.l   d(PC)   d(PC,xN.s)   imm
-    # Where s in xN.s is: b,w,l
     # Note that gcc might put a symbol name instead of ABS.w or ABS.l: symbolName or #symbolName
+    # Ensure dN is not in <ea>.
     matchA = move_ea_into_dN_pattern.match(line_A)
     if matchA:
         s = matchA.group(2)
         dN = matchA.group(10)
-        matchB = re_match(r'^\s*(and|andi)\.([bwl])\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
-        if matchB and dN == matchB.group(4):
-            ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
-            # aN and SP are not valid sources for 'and' instruction
-            if not ea.startswith(("%a","%sp")):
+        ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+        # Ensure dN is no in <ea>.
+        # aN and SP are not valid sources for 'and' instruction
+        if dN not in ea and not ea.startswith(("%a","%sp")):
+            matchB = re_match(r'^\s*(and|andi)\.([bwl])\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
+            if matchB and dN == matchB.group(4):                
                 mask = parseConstantSigned(matchB.group(3), 32)
                 if -128 <= mask <= 127:
-                    # if ea is #symbolName then remove the '#'
-                    #if re_match(r'^#[a-zA-Z_\.][0-9a-zA-Z_\.]+$', ea):
-                    #    ea = ea[1:]
                     optimized_lines = [
                         f'{matchA.group(1)}moveq{matchA.group(3)}#{mask},{dN}',
                         f'{matchA.group(1)}and.{s}{matchA.group(3)}{ea},{dN}'
@@ -14593,62 +14591,64 @@ def optimizeMultiLines_2 (i_line: int, lines: list[str], modified_lines: list[st
     # Clear higher byte of lower word with 0xFF (255).
     # move.w  <ea>,dN    ->   moveq   #0,dN       ; Saves 4 cycles. Top bits of dN different.
     # and.w   #255,dN         move.b  <ea>,dN
+    # Ensure dN is not in <ea>.
     # Only if dN is then used with .w or .b accessor before is overwritten/cleared.
     matchA = move_ea_into_dN_pattern.match(line_A)
     if matchA and matchA.group(2) == 'w':
         dN = matchA.group(10)
-        matchB = re_match(r'^\s*(and|andi)\.w\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
-        if matchB and dN == matchB.group(3):
-            mask = parseConstantUnsigned(matchB.group(2))
-            if mask == 0xFF:
-                ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
-                # aN and SP are not valid sources for 'and' instruction
-                if not ea.startswith(("%a","%sp")):
-                    # NOTE: We have to adjust <ea> by +1 byte if <ea> uses a displacement, symbolName or mem address access
-                    ea_adjusted = ''
-                    # dN
-                    if match_ea := re_match(r'^%d[0-7]$', ea):
-                        ea_adjusted = ea
-                    # (aN/sp)
-                    # -(aN/sp) and (aN/sp)+ can't be handled because we'd need access the lower byte after dec/inc the pointer by 2 bytes which is not possible
-                    elif match_ea := re_match(r'^\(%a[0-7]|%sp\)$', ea):
-                        ea_adjusted = "1" + ea
-                    # label or symbol[.s] or #symbol[.s]
-                    # imm[.s] or #imm[.s]
-                    elif matchA.group(5) or matchA.group(6):
-                        ea_adjusted = ea + "+1"
-                    # (aN/SP/PC,xN.s)
-                    elif matchA.group(7):
-                        ea_adjusted = "1" + ea
-                    # label_or_disp[+-*N](aN/SP/PC)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
-                        label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
-                        label_or_disp_updated = label_or_disp
-                        if isValue(match_ea.group(1)):
-                            disp = evaluate_instr_math_expression(label_or_disp)
-                            label_or_disp_updated = str(disp + 1)
-                        else:
-                            label_or_disp_updated += "1"
-                        ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
-                    # label_or_disp[+-*N](aN/SP/PC,xN.s)
-                    elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
-                        label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
-                        label_or_disp_updated = label_or_disp
-                        if isValue(match_ea.group(1)):
-                            disp = evaluate_instr_math_expression(label_or_disp)
-                            label_or_disp_updated = str(disp + 1)
-                        else:
-                            label_or_disp_updated += "1"
-                        aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
-                        ea_adjusted = label_or_disp_updated + "(" + aN_with_xN_s + ")"
+        ea = next((matchA.group(i) for i in range(4, 10) if matchA.group(i)), None)
+        if dN not in ea:
+            matchB = re_match(r'^\s*(and|andi)\.w\s+#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line_B)
+            if matchB and dN == matchB.group(3):
+                mask = parseConstantUnsigned(matchB.group(2))
+                if mask == 0xFF:
+                    # aN and SP are not valid sources for 'and' instruction
+                    if not ea.startswith(("%a","%sp")):
+                        # NOTE: We have to adjust <ea> by +1 byte if <ea> uses a displacement, symbolName or mem address access
+                        ea_adjusted = ''
+                        # dN
+                        if match_ea := re_match(r'^%d[0-7]$', ea):
+                            ea_adjusted = ea
+                        # (aN/sp)
+                        # -(aN/sp) and (aN/sp)+ can't be handled because we'd need access the lower byte after dec/inc the pointer by 2 bytes which is not possible
+                        elif match_ea := re_match(r'^\(%a[0-7]|%sp\)$', ea):
+                            ea_adjusted = "1" + ea
+                        # label or symbol[.s] or #symbol[.s]
+                        # imm[.s] or #imm[.s]
+                        elif matchA.group(5) or matchA.group(6):
+                            ea_adjusted = ea + "+1"
+                        # (aN/SP/PC,xN.s)
+                        elif matchA.group(7):
+                            ea_adjusted = "1" + ea
+                        # label_or_disp[+-*N](aN/SP/PC)
+                        elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc)\)$', ea):
+                            label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
+                            label_or_disp_updated = label_or_disp
+                            if isValue(match_ea.group(1)):
+                                disp = evaluate_instr_math_expression(label_or_disp)
+                                label_or_disp_updated = str(disp + 1)
+                            else:
+                                label_or_disp_updated += "1"
+                            ea_adjusted = label_or_disp_updated + "(" + match_ea.group(3) + ")"
+                        # label_or_disp[+-*N](aN/SP/PC,xN.s)
+                        elif match_ea := re_match(r'^(-?[0-9a-zA-Z_\.]+)([\-\+\*]\d+)?\((%a[0-7]|%sp|%pc),(%[ad][0-7](?:\.[bwl])?|%sp)\)$', ea):
+                            label_or_disp = ''.join(match_ea.group(i) for i in range(1, 3) if match_ea.group(i))
+                            label_or_disp_updated = label_or_disp
+                            if isValue(match_ea.group(1)):
+                                disp = evaluate_instr_math_expression(label_or_disp)
+                                label_or_disp_updated = str(disp + 1)
+                            else:
+                                label_or_disp_updated += "1"
+                            aN_with_xN_s = ''.join(match_ea.group(i) for i in range(3, 5) if match_ea.group(i))
+                            ea_adjusted = label_or_disp_updated + "(" + aN_with_xN_s + ")"
 
-                    # Check on final adjusted <ea>
-                    if ea_adjusted and is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
-                        optimized_lines = [
-                            f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}',
-                            f'{matchA.group(1)}move.b{matchA.group(3)}{ea_adjusted},{dN}'
-                        ]
-                        return (optimized_lines, 2)
+                        # Check on final adjusted <ea>
+                        if ea_adjusted and is_reg_used_as_word_or_byte_before_overwritten_or_cleared_afterwards(dN, i_line, lines, modified_lines, 2, RegisterUsageOccurrenceMode.ALL_OCCURRENCES):
+                            optimized_lines = [
+                                f'{matchA.group(1)}moveq{matchA.group(3)}#0,{dN}',
+                                f'{matchA.group(1)}move.b{matchA.group(3)}{ea_adjusted},{dN}'
+                            ]
+                            return (optimized_lines, 2)
 
     # Redundant clear of size s when consecutively writting a value in same size s.
     # This looks like a gcc wrong implementation from its m68k backend.
@@ -16921,7 +16921,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
     # cmp.s  #val,dN   ->    subq/addq.s   #abs(val),dN      ; Saves [4,6] cycles. Leaves dN different.
     #                        (subq if val > 0, addq if val < 0)
     # Ensure dN is not used anymore or cleared/overwritten before use.
-# acá: this breaks sprites in Metal Slug project. Likely there is a multiline pattern that is buggy.
+# acá: this breaks sprites in Metal Slug project. Likely because flags are different than expected.
     match = re_match(r'^(\s*)cmpi?\.([bwl])(\s+)#(-?\d+|0[xX][0-9a-fA-F]+)(?:\.[bwl])?,\s*(%d[0-7])', line)
     if match:
         val = parseConstantSigned(match.group(4), 32)
@@ -17297,7 +17297,7 @@ def optimizeSingleLine_Peepholes(line: str, i_line: int, lines: list[str], modif
         #                             move.b  dN,dM
         #                             move.l  dM,dN
         # Needs a free data register dM.
-# acá: this breaks player sprite in Metal Slug project. Likely there is a multiline pattern that is buggy.
+# acá: this breaks player sprite in Metal Slug project. Likely because flags are different than expected.
         if val == 255:
             dM = find_free_after_use_DATA_regs([dN], i_line, lines, modified_lines)[0]
             is_dM_free_after_use = True
